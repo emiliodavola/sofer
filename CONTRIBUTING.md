@@ -117,6 +117,15 @@ Automated dependency updates are driven by `.github/dependabot.yml`. Minor and p
 updates are grouped and opened automatically; **major** updates are deliberately left out
 of every group so each arrives as its own PR for explicit review and code adaptation.
 
+Security updates are grouped per ecosystem as well (`groups.<id>.applies-to:
+security-updates`). They are alert-driven and ignore the schedule, and Dependabot
+otherwise opens one PR per advisory set; the ten-open-PR cap for security updates is
+fixed and not configurable, so an ungrouped wave hides the later alerts behind the cap
+with no PR at all. Both groups declare `update-types: ["minor", "patch"]`, so a
+**major** security bump stays outside the group and arrives individually. Dependabot
+never combines a security group with a version group, so when both are open they still
+edit `uv.lock` twice: merge one, then `@dependabot rebase` the other.
+
 Three bumps are intentionally not automated:
 
 - **ruff** — its single version is declared in four homes that must move together: the
