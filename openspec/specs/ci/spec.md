@@ -740,6 +740,17 @@ review granularity:
   `update-types: ["minor", "patch"]` and SHALL NOT declare `major`, so major
   updates stay out of the routine sweep and arrive individually for explicit
   review.
+- Every update SHALL declare exactly one group with
+  `applies-to: "security-updates"`, `patterns: ["*"]` and
+  `update-types: ["minor", "patch"]`, so the alert-driven security updates for
+  an ecosystem share one pull request and one lockfile diff instead of one per
+  advisory set. The ten-open-PR cap for security updates is fixed and not
+  configurable through this file, so an ungrouped wave hides later alerts behind
+  it with no PR at all (December 2026: eleven open PRs while the `filelock` and
+  `dnspython` alerts had none). A major security update SHALL stay outside the
+  group so it arrives individually for explicit review, and a security group
+  SHALL NOT replace the version group: Dependabot never combines the two kinds,
+  so both still touch the lockfile when they are open at the same time.
 
 This requirement SHALL add no workflow step and SHALL NOT weaken any existing
 gate: the full test matrix remains the code-level barrier that a major must
@@ -779,6 +790,16 @@ pass.
 - THEN every group SHALL declare `update-types` exactly
   `["minor", "patch"]`, so a major cannot be silently absorbed into the routine
   sweep and a group's scope cannot drift from the declared sweep
+
+#### Scenario: security updates are grouped per ecosystem
+
+- GIVEN `.github/dependabot.yml` parsed
+- WHEN `tests/test_ci_workflows.py::test_dependabot_groups_cover_security_updates`
+  reads every update's `groups`
+- THEN each update SHALL declare exactly one group with
+  `applies-to: "security-updates"`, `patterns: ["*"]` and `update-types`
+  exactly `["minor", "patch"]`, so an advisory wave shares one lockfile diff
+  while a major security bump still arrives individually
 
 ---
 
@@ -901,6 +922,7 @@ evidence recorded in the verify report.
 | CI-14 | uv updates ignore the coordinated analyzer pins | test:tests/test_ci_workflows.py — `test_dependabot_ignores_the_coordinated_analyzer_pins`: YAML inspection of the `uv` update's `ignore` list |
 | CI-14 | uv updates ignore fastmcp majors | test:tests/test_ci_workflows.py — `test_dependabot_ignores_fastmcp_majors`: YAML inspection of the `uv` update's `ignore` list |
 | CI-14 | minor/patch groups exclude majors | test:tests/test_ci_workflows.py — `test_dependabot_groups_exclude_majors`: YAML inspection of every update's `groups` update-types |
+| CI-14 | security updates are grouped per ecosystem | test:tests/test_ci_workflows.py — `test_dependabot_groups_cover_security_updates`: YAML inspection of every update's `groups` |
 | CI-15 | Workflow-level permissions grant no write access | test:tests/test_ci_workflows.py — `test_release_workflow_permissions_are_least_privilege`: YAML inspection of release.yml workflow-level permissions |
 | CI-15 | Only the release job declares contents write | test:tests/test_ci_workflows.py — `test_release_workflow_permissions_are_least_privilege`: YAML inspection of every release.yml job's permissions |
 | CI-16 | Push trigger targets main | test:tests/test_ci_workflows.py — `test_ci_has_push_and_pr_triggers_targeting_main`: YAML inspection of the ci.yml triggers |

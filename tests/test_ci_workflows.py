@@ -1443,6 +1443,42 @@ def test_dependabot_groups_exclude_majors() -> None:
     assert saw_group, "no dependabot group found — the scan would pass vacuously"
 
 
+def test_dependabot_groups_cover_security_updates() -> None:
+    """CI-14 S5: every ecosystem groups its security updates into one PR.
+
+    Security updates are alert-driven, so Dependabot opens one PR per advisory
+    set and the fixed ten-open-PR cap for them is not configurable: unrelated
+    advisories race each other on `uv.lock` and the alerts queued behind the cap
+    get no PR at all (December 2026: eleven open PRs while `filelock` and
+    `dnspython` had none). One minor/patch group per ecosystem keeps an advisory
+    wave in a single lockfile diff, and leaving majors out keeps each major
+    security bump individually reviewable.
+    """
+    for entry in _dependabot_updates():
+        ecosystem = entry.get("package-ecosystem")
+        security_groups = [
+            group
+            for group in (entry.get("groups") or {}).values()
+            if group.get("applies-to") == "security-updates"
+        ]
+        assert len(security_groups) == 1, (
+            f"{ecosystem!r} must declare exactly one security-updates group, so an "
+            f"advisory wave shares one lockfile diff; found {len(security_groups)} "
+            f"(CI-14 S5)"
+        )
+        group = security_groups[0]
+        assert group.get("patterns") == ["*"], (
+            f"{ecosystem!r} security group must cover every dependency with "
+            f"patterns ['*']; got {group.get('patterns')!r} (CI-14 S5)"
+        )
+        assert set(group.get("update-types") or ()) == _GROUP_UPDATE_TYPES, (
+            f"{ecosystem!r} security group must declare exactly "
+            f"{sorted(_GROUP_UPDATE_TYPES)} so a major security bump is never "
+            f"absorbed into the routine sweep; got {group.get('update-types')!r} "
+            f"(CI-14 S5)"
+        )
+
+
 _RULE6_RE = re.compile(r"### 6\..*?(?=\n### )", re.DOTALL)
 # The contract terms both normative homes must state (R6-04): the two prefixes,
 # the existence/collection limit, and the registry boundary.

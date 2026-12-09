@@ -21,6 +21,15 @@
 #   * Minor/patch updates are grouped and automatic.
 #   * Major updates are deliberately NOT included in any group (`update-types`
 #     is minor/patch only), so each arrives as its own PR for explicit review.
+#   * Security updates are grouped per ecosystem too (`applies-to:
+#     security-updates`, minor/patch only, so a major security bump still arrives
+#     alone). They are alert-driven and ignore the schedule, Dependabot otherwise
+#     opens one PR per advisory set, and the ten-open-PR cap for security updates
+#     is fixed — not configurable here — so an ungrouped wave hides later alerts
+#     behind the cap (December 2026: eleven open PRs while the `filelock` and
+#     `dnspython` alerts had no PR at all). Dependabot never combines a security
+#     group with a version group, so when both are open they still produce two
+#     `uv.lock` diffs: merge one, rebase the other.
 #   * `ruff` is ignored entirely: its single version is coordinated across the
 #     pyproject dev pin AND `[tool.ruff] required-version`, the
 #     `astral-sh/ruff-pre-commit` rev, and CONTRIBUTING.md, forced to agree by
@@ -51,7 +60,12 @@ updates:
       - dependency-name: "fastmcp"
         update-types: ["version-update:semver-major"]
     groups:
+      security-uv:
+        applies-to: "security-updates"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
       python-minor-and-patch:
+        applies-to: "version-updates"
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
@@ -63,6 +77,11 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     groups:
+      security-actions:
+        applies-to: "security-updates"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
       actions-minor-and-patch:
+        applies-to: "version-updates"
         patterns: ["*"]
         update-types: ["minor", "patch"]
