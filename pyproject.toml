@@ -3,18 +3,18 @@ name = "sofer"
 dynamic = ["version"]
 description = "Turn raw datasets into documented, profiled, and quality-assessed packages (codebooks, semantic inference, PII detection, validation, and an optional MCP server for AI agents) publishable to Hugging Face Hub or any local directory."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Emilio Davola" }]
 classifiers = [
     "Development Status :: 4 - Beta",
     "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -64,6 +64,11 @@ dev = [
 # ── Ruff: linter & formatter ─────────────────────────────────────────────
 
 [tool.ruff]
+# Ruff's lint target, not a support declaration: `requires-python` (>=3.11) and
+# `.python-version` (3.13) declare support and the gate interpreter. It stays at
+# py310 because py311 would force two unrelated refactors: UP017
+# (`datetime.timezone.utc` -> `datetime.UTC`) and UP042 (`(str, Enum)` ->
+# `StrEnum`, a semantic change to `str()`), neither part of the floor change.
 target-version = "py310"
 line-length = 100
 # Single authoritative ruff version: equal to the dev-group pin above and to the
@@ -77,6 +82,11 @@ extend-exclude = ["openspec"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP", "RUF"]
+
+[tool.ruff.lint.isort]
+# `tomllib` became stdlib in 3.11; the py310 lint target predates it, so name it
+# explicitly to keep it sorted with the standard library.
+extra-standard-library = ["tomllib"]
 
 [tool.ruff.format]
 quote-style = "double"
