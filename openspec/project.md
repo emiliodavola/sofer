@@ -6,7 +6,7 @@ Publish any dataset to Hugging Face Hub with built-in validation and data-sharin
 
 | Domain           | Tool                                                 |
 | ---------------- | ---------------------------------------------------- |
-| Language         | Python 3.10+                                         |
+| Language         | Python 3.11+                                         |
 | Package manager  | uv                                                   |
 | Build            | hatchling                                            |
 | Linter           | ruff (E, F, I, N, W, UP, RUF)                        |
@@ -14,7 +14,7 @@ Publish any dataset to Hugging Face Hub with built-in validation and data-sharin
 | Type checker     | mypy (strict=true) + pyright (standard)              |
 | Test runner      | pytest 9.1.1                                         |
 | Pre-commit       | ruff (lint+fix+format), mypy, pyright                |
-| CI               | GitHub Actions (uv sync -> ruff -> mypy -> pyright -> pytest matrix 3.10-3.14) |
+| CI               | GitHub Actions (uv sync -> ruff -> mypy -> pyright -> pytest matrix 3.11-3.15) |
 
 ## Project Structure
 
@@ -37,7 +37,7 @@ src/sofer/
 ├── repo_compliance.py / splits.py / verification.py / quality.py / execution_context.py / manifest.py / workflow.py
 └── __init__.py          # package docstring + public API — the module set follows `ls src/sofer/`
 
-tests/  (pytest suite — `uv run pytest tests/ -q`; CI runs the matrix `uv run pytest -v` on Python 3.10–3.14)
+tests/  (pytest suite — `uv run pytest tests/ -q`; CI runs the matrix `uv run pytest -v` on Python 3.11–3.15)
 ├── test_cli.py / test_checks.py / test_codebook.py / test_model.py / test_prepare.py / test_publish.py
 ├── test_micro*.py, test_scanner.py / test_repo_compliance.py / test_quality.py / test_profile.py / test_render.py / ...
 └── test_update_citation.py, test_mcp*.py, test_parquet_conversion.py, test_sentinels.py, ...
@@ -68,7 +68,7 @@ tests/  (pytest suite — `uv run pytest tests/ -q`; CI runs the matrix `uv run 
 - Typed code with `from __future__ import annotations`
 - `__init__.py` is the package docstring + public API; the version resolves at runtime from installed metadata via `_version.py` (no static constant)
 - Pre-commit hook order: ruff fix -> ruff format -> mypy -> pyright
-- CI matrix tests across Python 3.10–3.14
+- CI matrix tests across Python 3.11–3.15
 - Config via TOML files, secrets via .env with HF_TOKEN
 - CLI uses argparse with subparsers, func dispatch pattern
 - Mandatory docstrings: module-level for every module, params/returns for public functions
@@ -78,8 +78,8 @@ tests/  (pytest suite — `uv run pytest tests/ -q`; CI runs the matrix `uv run 
 ## Testing
 
 - Strict TDD: disabled — tests MUST match spec scenarios (AGENTS.md rule 6) but red-green-refactor is not enforced (authoritative: mem #441, openspec/config.yaml strict_tdd false)
-- Test runner: pytest 9.1.1 — `uv run pytest tests/ -q` is the authoritative local tally; CI runs `uv run pytest -v` across Python 3.10–3.14. Scenario counts are re-derived by `scripts/check_test_mapping.py`, never stored here.
-- CI: `uv run pytest -v` matrix Python 3.10–3.14; lint `uv run ruff check src/ tests/ scripts/` (ruff 0.16.8), type `uv run mypy src/ scripts/` (mypy 2.3.1) and `uv run pyright` (pyright 1.1.414), format `uv run ruff format --check src/ tests/`
+- Test runner: pytest 9.1.1 — `uv run pytest tests/ -q` is the authoritative local tally; CI runs `uv run pytest -v` across Python 3.11–3.15. Scenario counts are re-derived by `scripts/check_test_mapping.py`, never stored here.
+- CI: `uv run pytest -v` matrix Python 3.11–3.15; lint `uv run ruff check src/ tests/ scripts/` (ruff 0.16.8), type `uv run mypy src/ scripts/` (mypy 2.3.1) and `uv run pyright` (pyright 1.1.414), format `uv run ruff format --check src/ tests/`
 - Pre-commit: ruff (lint --fix + format) + mypy (uv run mypy src/ scripts/) + pyright (uv run pyright), runs on every commit
 - Coverage: `coverage` is a dev dependency — `uv run coverage run -m pytest` then `uv run coverage report -m`; `[tool.coverage.run]` sets `branch = true` / `source = ["src/sofer"]`, and `[tool.coverage.report]` enforces `fail_under = 90` (spec `coverage`)
 

@@ -831,7 +831,7 @@ def atomic_write(path: Path, doc: dict[str, Any], fmt: str) -> None:
         # newline="" disables universal-newline translation on both ends so the
         # pre-write LF/CRLF convention survives byte-for-byte. `open` is used
         # rather than `Path.read_text` because the latter only grew a `newline`
-        # parameter in Python 3.13 and this package targets 3.10+.
+        # parameter in Python 3.13 and this package targets 3.11+.
         if path.exists():
             with open(path, encoding="utf-8", newline="") as fh:
                 pre_write = fh.read()

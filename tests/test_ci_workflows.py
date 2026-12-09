@@ -29,10 +29,9 @@ report, not asserted here.
 
 from __future__ import annotations
 
-import importlib
 import os
 import re
-import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -68,13 +67,10 @@ def _load_yaml(rel: str) -> dict[str, Any]:
 
 
 def _load_toml(rel: str) -> dict[str, Any]:
-    """Parse a repository TOML file with ``tomllib`` (``tomli`` on Python 3.10).
+    """Parse a repository TOML file with stdlib ``tomllib``.
 
-    Resolves the TOML parser via ``importlib`` (stdlib ``tomllib`` on
-    Python 3.11+, the marker-only ``tomli`` backport below) instead of a
-    static fallback import, so static analysis never has to resolve
-    ``tomli`` inside a 3.11+ venv where it is not installed. Same intent
-    as the ``tests/test_cli.py`` fallback pattern.
+    The support floor is Python 3.11, where ``tomllib`` is stdlib, so no
+    backport resolution is needed.
 
     Args:
         rel: Repo-root-relative path, forward slashes.
@@ -82,8 +78,7 @@ def _load_toml(rel: str) -> dict[str, Any]:
     Returns:
         The parsed TOML document as a nested mapping.
     """
-    parser = importlib.import_module("tomllib" if sys.version_info >= (3, 11) else "tomli")
-    return parser.loads(_read_text(rel))
+    return tomllib.loads(_read_text(rel))
 
 
 def _as_list(value: Any) -> list[Any]:

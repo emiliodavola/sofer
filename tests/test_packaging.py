@@ -16,12 +16,11 @@ check itself.
 
 from __future__ import annotations
 
-import importlib
 import os
 import re
 import subprocess
-import sys
 import sysconfig
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -113,8 +112,7 @@ _RETIRED_INSTALL_RE = re.compile(r"(?:pip3?|uv\s+tool)\s+install\s+['\"]?sofer(?
 
 def _project_homepage() -> str:
     """Return the ``[project.urls] Homepage`` URL from ``pyproject.toml``."""
-    parser = importlib.import_module("tomllib" if sys.version_info >= (3, 11) else "tomli")
-    document = parser.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    document = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     return document["project"]["urls"]["Homepage"]
 
 

@@ -751,7 +751,7 @@ def _read_text(path: str | Path) -> str:
     layer has to earn it.
 
     ``open`` is used rather than ``Path.read_text`` because the ``newline``
-    argument only exists there from Python 3.13, and this package supports 3.10.
+    argument only exists there from Python 3.13, and this package supports 3.11+.
 
     Args:
         path: The dataset TOML path.

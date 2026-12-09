@@ -376,7 +376,7 @@ class TestDiscoverFiles:
     def test_symlinked_file_outside_not_discovered(self, tmp_path, tmp_path_factory) -> None:
         """A file symlink pointing OUTSIDE tmp_path is never discovered (SCN-01).
 
-        On Python 3.10-3.12 ``rglob`` yields the link and ``is_file()``
+        On Python 3.11-3.12 ``rglob`` yields the link and ``is_file()``
         follows it — without the ``_is_link`` guard the external file would
         be discovered, copied into cache/, registered, and publishable.
         """
@@ -395,7 +395,7 @@ class TestDiscoverFiles:
         """A directory symlink pointing OUTSIDE tmp_path is not traversed.
 
         The link's target contents must not be discovered even though on
-        3.10-3.12 ``rglob`` follows directory links and would yield the
+        3.11-3.12 ``rglob`` follows directory links and would yield the
         children as regular (non-link) entries — the ancestor guard rejects
         them.
         """
@@ -421,7 +421,7 @@ class TestDiscoverFiles:
         this drives it through the walk's own seams.
         """
         # ``Path.rglob`` yields an entry nested under a directory that
-        # ``_is_link`` reports as a link (the shape 3.10-3.12 produce for a
+        # ``_is_link`` reports as a link (the shape 3.11-3.12 produce for a
         # linked directory).
         entry = tmp_path / "linked" / "leak.csv"
         real_rglob = Path.rglob
@@ -838,10 +838,7 @@ class TestWriteToml:
 
     def test_writes_valid_toml(self, tmp_path: Path) -> None:
         """The written file is parseable by tomllib/tomli."""
-        try:
-            import tomli as _tomli
-        except ImportError:
-            import tomllib as _tomli
+        import tomllib as _tomli
 
         config = tmp_path / "out.toml"
         raw = {

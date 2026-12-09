@@ -14,7 +14,7 @@ Hugging Face Hub o en cualquier directorio local.**
 
 [![CI](https://github.com/emiliodavola/sofer/actions/workflows/ci.yml/badge.svg)](https://github.com/emiliodavola/sofer/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python >=3.10](https://img.shields.io/badge/python-3.10%2B-3776AB)](pyproject.toml)
+[![Python >=3.11](https://img.shields.io/badge/python-3.11%2B-3776AB)](pyproject.toml)
 
 ## Qué hace sofer
 

@@ -90,7 +90,7 @@ global root; TOML paths use forward slashes (`raw/`, `cache/`).
 
 ### Code style
 
-This project uses **ruff** 0.16.8 for linting and formatting. Configuration lives in `pyproject.toml` under `[tool.ruff]` (`target-version = "py310"`, `line-length = 100`, `extend-exclude = ["openspec"]`). Run `ruff check` and `ruff format` before committing — the pre-commit hook does this automatically.
+This project uses **ruff** 0.16.8 for linting and formatting. Configuration lives in `pyproject.toml` under `[tool.ruff]` (`target-version = "py310"`, `line-length = 100`, `extend-exclude = ["openspec"]`). The `py310` value is ruff's lint target, not a support declaration — `requires-python` (`>=3.11`) and `.python-version` (`3.13`) declare support and the gate interpreter — and it stays below the floor because `py311` would force two unrelated refactors: UP017 (`datetime.timezone.utc` → `datetime.UTC`) and UP042 (`(str, Enum)` → `StrEnum`, a semantic change to `str()`). `[tool.ruff.lint.isort] extra-standard-library = ["tomllib"]` keeps the 3.11 stdlib module sorted with the standard library despite that target. Run `ruff check` and `ruff format` before committing — the pre-commit hook does this automatically.
 
 ### Type checking
 
@@ -224,7 +224,7 @@ mirrors this runbook as a checklist. The steps below are the authority.
   tag locally and remotely, and re-tag. A published release's tag is never retagged.
 - **Type-gate nuance (Python 3.13).** The workflow's lint job intentionally runs mypy only under
   Python 3.13, mirroring CI. Do not add mypy to the version matrix: a `3.10` development environment
-  installs the conditional `tomli` backport (`pyproject.toml:27`), which makes the
+  (now below the 3.11 support floor) installs the conditional `tomli` backport (`pyproject.toml:26`), which makes the
   `import tomli as _tomli` arm of the five `try:` / `except ImportError:` fallbacks live and the
   `import tomllib as _tomli` arm dead, so the second import of the same name triggers `no-redef`
   errors (known latent issue in `cli.py`, `config.py`, `mcp_registration.py`, `mcp_server.py`,
