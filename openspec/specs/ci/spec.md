@@ -256,12 +256,17 @@ checklist SHALL include a coverage-gate item.
 > Modified by `2026-09-15-chore-type-gate-policy` (GitHub #201) — the `[tool.mypy] python_version` declaration
 > moved to `"3.11"` by maintainer decision; the `.python-version` pin, its equality with both gate-job pins, and
 > every other clause are unchanged.
+>
+> Amended in place by the Python 3.11 support-floor change (GitHub #428): `requires-python` moved from
+> `>=3.10` to `>=3.11` and the CI/release test matrix from `3.10`–`3.14` to `3.11`–`3.15`, because every
+> patched release of the `filelock` and `dnspython` transitive dependencies requires Python 3.11 or newer
+> and Python 3.10 reached end-of-life on 2026-10-04.
 
 The repository's local development interpreter pin — the single-version `.python-version` file at the repository root, which uv resolves for every documented `uv run …` invocation — SHALL name the same Python version the gate-bearing CI jobs run on. `.python-version` SHALL contain exactly `3.13` and SHALL equal both gate pins declared in `.github/workflows/ci.yml`: the `lint` job's `python-version` (which runs `uv run mypy src/ scripts/`) and the `coverage` job's `python-version` (which runs the complete-suite coverage gate plus the four COV-06 per-file scoped gates). The pin SHALL be the single local source of the gate interpreter, so that a clean checkout needs no `--python` flag to run the gates.
 
 The pin SHALL make the documented, flag-free gate commands satisfiable on a clean checkout. `uv run mypy src/` and `uv run mypy src/ scripts/` SHALL exit 0 with zero errors — in particular zero `[no-redef]` errors at the five interpreter-selection fallback sites (`cli.py`, `config.py`, `mcp_registration.py`, `mcp_server.py`, `model.py`). `uv run coverage run -m pytest` followed by `bash scripts/check_core_coverage.sh` SHALL exit 0 with each of the four core rows (`cli.py`, `scanner.py`, `prepare.py`, `publish.py`) at 100.00% and an empty `Missing` column, and the script SHALL reach its last gate (a first-file failure aborts it under `set -euo pipefail`, leaving the remaining gates unverified). A `3.10` pin could satisfy neither gate, because `3.10` installs the conditional `tomli` backport, which makes one arm of every fallback dead and therefore makes the four-module 100.00% mandate unsatisfiable by construction rather than by test quality.
 
-`.python-version` selects the interpreter a developer's tools run under; it SHALL NOT be read as a support declaration. This requirement SHALL NOT change user-facing Python support: `pyproject.toml` `[project] requires-python` SHALL remain `>=3.10`, `[tool.mypy] python_version` SHALL be `"3.11"` — the language level mypy analyses against, declared independently of both `requires-python` (`>=3.10`, the support floor) and `.python-version` (`3.13`, the gate interpreter). At `3.11` the `import tomllib as _tomli` arm of the interpreter-selection fallbacks is a resolvable stdlib module for mypy, while the marker-only `tomli` arm is covered by the global `ignore_missing_imports = true`. It SHALL NOT be read as a support declaration: `requires-python` SHALL remain `>=3.10`. A change that moves this value SHALL amend this clause in the same change. The CI test matrix SHALL keep exercising `3.10`–`3.14`, the TOTAL coverage floor SHALL remain the config-owned `fail_under = 90` (CI-01), and the diff SHALL contain zero `pyproject.toml` paths and zero `.github/workflows/` paths.
+`.python-version` selects the interpreter a developer's tools run under; it SHALL NOT be read as a support declaration. The user-facing support floor is declared separately: `pyproject.toml` `[project] requires-python` SHALL be `>=3.11`, and `[tool.mypy] python_version` SHALL be `"3.11"` — the language level mypy analyses against, declared independently of both `requires-python` and `.python-version` (`3.13`, the gate interpreter). At `3.11` the `import tomllib as _tomli` arm of the interpreter-selection fallbacks is a resolvable stdlib module for mypy, while the marker-only `tomli` arm is covered by the global `ignore_missing_imports = true`. The floor is `>=3.11` because every patched release of the `filelock` and `dnspython` transitive dependencies requires Python 3.11 or newer, so a `3.10` floor cannot resolve a lockfile free of those advisories; a change that moves this value SHALL amend this clause in the same change. The CI and release test matrices SHALL exercise `3.11`–`3.15`, and the TOTAL coverage floor SHALL remain the config-owned `fail_under = 90` (CI-01).
 
 (Previously: this clause required `[tool.mypy] python_version` to remain `3.10` and described it as the
 minimum language level tied to `requires-python`; the maintainer declared `"3.11"` as the analysis level and
@@ -313,19 +318,16 @@ configuration.)
 - AND it SHALL state that a contributor on an older interpreter must pass
   `--python 3.13` explicitly for those two gates
 
-#### Scenario: User-facing support is unchanged
+#### Scenario: Support floor and analysis level are declared independently
 
-- GIVEN `pyproject.toml`, `.github/workflows/ci.yml`, and this change's diff
-- WHEN the support declarations, the coverage floor, and the diff are inspected
-- THEN `requires-python` SHALL still be `>=3.10` and `[tool.mypy] python_version`
-  SHALL be `"3.11"` — the declared analysis level, amended by change
-  `2026-09-15-chore-type-gate-policy` (GitHub #201) to match the committed configuration
-- AND the CI test matrix SHALL still exercise `3.10`, `3.11`, `3.12`, `3.13`, and
-  `3.14`
+- GIVEN `pyproject.toml`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, and the coverage configuration
+- WHEN the support declaration, the test matrices, and the coverage floor are inspected
+- THEN `requires-python` SHALL be `>=3.11` and `[tool.mypy] python_version`
+  SHALL be `"3.11"` — the declared analysis level, independent of the support floor
+- AND the CI and release test matrices SHALL exercise `3.11`, `3.12`, `3.13`,
+  `3.14`, and `3.15`
 - AND the TOTAL coverage floor SHALL still be the config-owned `fail_under = 90`
   (CI-01), with no threshold added or re-declared
-- AND the diff SHALL contain zero `pyproject.toml` paths and zero
-  `.github/workflows/` paths
 
 ---
 
@@ -898,7 +900,7 @@ evidence recorded in the verify report.
 | CI-07 | Flag-free mypy gates are green on the pinned interpreter | verify:Verify-phase runtime evidence — `uv run mypy src/` and `uv run mypy src/ scripts/` exit codes (CI-01 gate-exit-code precedent) |
 | CI-07 | The COV-06 gate script runs all four scoped gates to completion on the pin | verify:Verify-phase runtime evidence — `bash scripts/check_core_coverage.sh` exit code with four 100.00% rows (COV-06 precedent) |
 | CI-07 | The latent-issue note states the rationale and the escape hatch | verify:Verify-phase static evidence — `AGENTS.md` rule 12 text inspection |
-| CI-07 | User-facing support is unchanged | verify:Verify-phase static evidence — diff and config inspection (zero `pyproject.toml` / `.github/workflows/` paths, `fail_under = 90` intact) |
+| CI-07 | Support floor and analysis level are declared independently | verify:Verify-phase static evidence — config and workflow inspection (`requires-python >=3.11`, matrices `3.11`-`3.15`, `fail_under = 90`) |
 | CI-08 | Dev pin, required-version, and hook rev agree | test:tests/test_ci_workflows.py — `test_ruff_pin_hook_rev_and_required_version_agree`: tomllib + YAML declaration equality, with `X.Y.Z` extracted from the dev pin |
 | CI-08 | No workflow declares a ruff version | test:tests/test_ci_workflows.py — `test_workflows_do_not_declare_a_ruff_version`: YAML/full-text scan of `.github/workflows/*.yml` |
 | CI-08 | CONTRIBUTING names the declared version | test:tests/test_ci_workflows.py — `test_contributing_names_the_declared_ruff_version`: text inspection of `CONTRIBUTING.md` |

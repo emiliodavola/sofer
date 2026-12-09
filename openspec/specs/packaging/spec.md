@@ -45,14 +45,14 @@ release process (AGENTS.md rule 12) SHALL treat the tag as the version source.
 ### Requirement: Complete distribution metadata (PKG-02)
 
 `[project]` SHALL declare `readme`, SPDX `license` with `license-files`,
-`classifiers` covering Python 3.10–3.14 and MIT, `project.urls`, and `authors`.
+`classifiers` covering Python 3.11–3.15 and MIT, `project.urls`, and `authors`.
 The built wheel SHALL embed the README, the MIT LICENSE, and the classifiers.
 
 #### Scenario: Wheel metadata is complete
 
 - GIVEN a built wheel
 - WHEN its METADATA is inspected
-- THEN readme, license, license-files, classifiers (3.10–3.14, MIT), urls, and
+- THEN readme, license, license-files, classifiers (3.11–3.15, MIT), urls, and
   authors SHALL be present
 
 #### Scenario: LICENSE is bundled

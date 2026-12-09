@@ -6,7 +6,7 @@ directory.
 
 ## Requirements
 
-- Python 3.10 or newer.
+- Python 3.11 or newer.
 - A Hugging Face username or organization only when you publish to the Hub.
 - `HF_TOKEN` only for a Hub publish. Local builds never need credentials.
 

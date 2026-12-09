@@ -29,7 +29,7 @@ catches and translates to exit codes.
 
 Symlinks are EXCLUDED from discovery (SCN-01): :func:`discover_files`
 skips symlinked entries AND entries reached through a symlinked (or, on
-Windows, junctioned) directory. On Python 3.10-3.12 ``Path.rglob`` follows
+Windows, junctioned) directory. On Python 3.11-3.12 ``Path.rglob`` follows
 directory links, so a link inside the scan root pointing OUTSIDE it would
 otherwise have its contents discovered, copied into ``cache/`` by
 :func:`copy_files`, registered, and published — an exfiltration vector.
@@ -360,7 +360,7 @@ def discover_files(
 
     Symlinks (and Windows junctions) are excluded from discovery (SCN-01): a
     symlinked entry itself is skipped, and so is any entry whose path passes
-    through a linked directory. This matters on Python 3.10-3.12, where
+    through a linked directory. This matters on Python 3.11-3.12, where
     ``Path.rglob`` follows directory links — without the ancestor guard a
     link inside the scan root pointing OUTSIDE it would have its contents
     discovered, copied into ``cache/``, registered, and publishable.
@@ -379,7 +379,7 @@ def discover_files(
             continue
         if _is_link(entry):
             continue
-        # On 3.10-3.12 rglob follows directory links: a file reached THROUGH
+        # On 3.11-3.12 rglob follows directory links: a file reached THROUGH
         # a linked directory is itself not a link, so also reject entries whose
         # path contains a link ancestor (checked up to, but not including, the
         # scan root itself).

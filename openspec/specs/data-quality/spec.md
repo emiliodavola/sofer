@@ -1172,7 +1172,7 @@ With defaults, all CSVs declared in `[[file]]` entries SHALL be checked.
 ### 6.4 Dependency constraint
 
 The `QualityValidator` SHALL NOT import any runtime dependency outside the
-Python 3.10+ standard library. Permitted stdlib modules: `csv`, `statistics`,
+Python 3.11+ standard library. Permitted stdlib modules: `csv`, `statistics`,
 `codecs`, `collections`, `pathlib`, `hashlib`, `typing`, `dataclasses`.
 
 ---

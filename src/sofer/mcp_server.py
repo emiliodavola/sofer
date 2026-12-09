@@ -439,7 +439,7 @@ _ROOT_FIELD_DESCRIPTION = (
 
 # Monotonic stamp state (issue #145): the previous server_started_at, kept so
 # back-to-back captures within one process strictly increase even when the
-# wall clock (Windows/CPython 3.10 granularity) does not advance.
+# wall clock (Windows/CPython clock granularity) does not advance.
 _last_started_at: str | None = None
 
 
@@ -447,7 +447,7 @@ def _next_started_at() -> str:
     """Return an ISO-8601 UTC microsecond timestamp, strictly increasing across calls.
 
     ``datetime.now(timezone.utc)`` can return the same instant for back-to-back
-    calls (Windows/CPython 3.10 clock granularity); ``server_started_at`` is the
+    calls (Windows/CPython clock granularity); ``server_started_at`` is the
     restart-proof signal, so a 1 microsecond monotonic bump is applied against
     the previous stamp when the wall clock did not advance. Fixed-width
     ``timespec="microseconds"`` plus the constant ``+00:00`` offset keep the
