@@ -613,10 +613,11 @@ host expressing the deadline in milliseconds cannot be read as seconds.
 The command SHALL also validate each selected agent's registered `sofer` entry read-only, reusing the
 registration module's config path resolution and config reader: the config file exists and parses; the
 `sofer` entry is present (opencode's `mcp.sofer` and `mcp.servers.sofer` layouts are both accepted); the
-configured command resolves; `cwd` exists and is a directory; and any declared `--root` /
+configured command resolves; an explicit `cwd`, when present, exists and is a directory (an absent `cwd`
+is the valid dynamic session-cwd default); and any declared `--root` /
 `SOFER_MCP_ROOT` path exists and is a directory. Each finding SHALL report the agent, config path,
-broken field, resolved path and the `sofer mcp add --agent <agent> --cwd <existing-dir>` repair
-command. A broken registration SHALL exit `1`; an unregistered agent (missing config or missing entry)
+broken field, resolved path and the `sofer mcp add --agent <agent>` repair
+command (which omits `cwd`). A broken registration SHALL exit `1`; an unregistered agent (missing config or missing entry)
 SHALL be distinguished as `not_registered` and SHALL NOT by itself change the exit code. The command
 SHALL never write an agent config file.
 
@@ -702,7 +703,7 @@ the same findings.
 - GIVEN an opencode config whose `sofer` entry points at a missing directory
 - WHEN `sofer mcp doctor --agent opencode` runs
 - THEN the report SHALL name the agent, config path, `cwd` field, resolved path and
-  `sofer mcp add --agent opencode --cwd <existing-dir>`
+  `sofer mcp add --agent opencode`
 - AND the exit code SHALL be 1
 
 **Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_nonexistent_cwd_names_field_and_resolved_path`, `test: tests/test_mcp_doctor.py::TestRegistrationHandler::test_broken_registration_exits_one_and_names_the_repair`, `test: tests/test_mcp_doctor.py::TestRegistrationReport::test_human_output_matches_the_json_findings`
@@ -717,16 +718,16 @@ the same findings.
 
 **Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_a_valid_entry_is_ok_and_writes_nothing`, `test: tests/test_mcp_doctor.py::TestRegistrationHandler::test_valid_registration_exits_zero_and_reports_healthy`, `test: tests/test_mcp_doctor.py::TestRegistrationReport::test_valid_registration_reports_ok_in_human_output`
 
-#### Scenario: Missing config, malformed config, missing entry, missing command and bad cwd are distinguished — issue #432
+#### Scenario: Missing config, malformed config, missing entry, missing command and bad explicit cwd are distinguished - issue #432
 
 - GIVEN each failure mode (missing config, malformed config, missing entry, missing
-  command, unresolved command, missing cwd, non-directory cwd, and a declared root path)
+  command, unresolved command, non-directory cwd, and a declared root path)
 - WHEN the registration is checked
 - THEN each SHALL carry its own stable finding `code`
-- AND a missing config or missing entry SHALL be `not_registered`, while the others
-  SHALL be `broken`
+- AND an absent `cwd` SHALL be valid (dynamic session cwd), while a missing config or
+  missing entry SHALL be `not_registered` and the others `broken`
 
-**Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_config_is_distinguished_from_a_broken_entry`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_malformed_config_is_unreadable`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_entry_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_command_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_unresolved_command_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_cwd_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_cwd_that_is_a_file_is_not_a_directory`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_declared_root_in_command_args_is_validated`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_declared_root_in_env_is_validated`
+**Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_config_is_distinguished_from_a_broken_entry`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_malformed_config_is_unreadable`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_entry_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_command_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_unresolved_command_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_cwd_is_dynamic_and_valid`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_cwd_that_is_a_file_is_not_a_directory`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_declared_root_in_command_args_is_validated`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_declared_root_in_env_is_validated`
 
 #### Scenario: Both opencode layouts and every agent config format are handled — issue #432
 

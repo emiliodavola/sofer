@@ -487,7 +487,7 @@ class TestRegistrationChecks:
         assert finding.code == "config_missing"
         assert finding.field == "config"
         assert str(config_path) in finding.message
-        assert "sofer mcp add --agent opencode --cwd <existing-dir>" in finding.remedy
+        assert "sofer mcp add --agent opencode" in finding.remedy
 
     def test_malformed_config_is_unreadable(self, tmp_path: Path) -> None:
         config_path = tmp_path / "opencode.json"
@@ -537,15 +537,14 @@ class TestRegistrationChecks:
         assert "no-such-sofer-binary-xyz" in finding.message
         assert "no-such-sofer-binary-xyz" in (finding.path or "")
 
-    def test_missing_cwd_is_distinguished(self, tmp_path: Path) -> None:
+    def test_missing_cwd_is_dynamic_and_valid(self, tmp_path: Path) -> None:
         entry = _opencode_entry(str(tmp_path))
         entry.pop("cwd")
         config_path = _write_json_config(tmp_path / "opencode.json", entry)
         check = mcp_doctor.check_registration("opencode", config_path)
-        assert check.status == "broken"
-        finding = check.findings[0]
-        assert finding.code == "cwd_missing"
-        assert finding.field == "cwd"
+        assert check.status == "ok"
+        assert check.ok is True
+        assert check.findings == ()
 
     def test_nonexistent_cwd_names_field_and_resolved_path(self, tmp_path: Path) -> None:
         missing = tmp_path / "moved-dir"
@@ -557,7 +556,7 @@ class TestRegistrationChecks:
         assert finding.field == "cwd"
         assert finding.path == str(missing.resolve())
         assert "does not exist" in finding.message
-        assert "sofer mcp add --agent opencode --cwd <existing-dir>" in finding.remedy
+        assert "sofer mcp add --agent opencode" in finding.remedy
 
     def test_cwd_that_is_a_file_is_not_a_directory(self, tmp_path: Path) -> None:
         a_file = tmp_path / "not-a-dir.txt"
@@ -580,7 +579,7 @@ class TestRegistrationChecks:
         finding = next(f for f in check.findings if f.code == "root_not_found")
         assert finding.field == "command.--root"
         assert finding.path == str(missing.resolve())
-        assert "sofer mcp add --agent opencode --cwd <existing-dir>" in finding.remedy
+        assert "sofer mcp add --agent opencode" in finding.remedy
 
     def test_declared_root_in_env_is_validated(self, tmp_path: Path) -> None:
         missing = tmp_path / "missing-env-root"
@@ -715,7 +714,7 @@ class TestRegistrationReport:
         assert finding["field"] in human
         assert finding["path"] in human
         assert "does not exist" in human
-        assert "sofer mcp add --agent opencode --cwd <existing-dir>" in human
+        assert "sofer mcp add --agent opencode" in human
 
     def test_valid_registration_reports_ok_in_human_output(self, tmp_path: Path) -> None:
         config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
@@ -756,7 +755,7 @@ class TestRegistrationHandler:
         assert payload["registrations"][0]["status"] == "broken"
         finding = payload["registrations"][0]["findings"][0]
         assert finding["code"] == "cwd_not_found"
-        assert "sofer mcp add --agent opencode --cwd <existing-dir>" in finding["remedy"]
+        assert "sofer mcp add --agent opencode" in finding["remedy"]
 
     def test_valid_registration_exits_zero_and_reports_healthy(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

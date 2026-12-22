@@ -741,13 +741,14 @@ def _cmd_mcp_add(args: argparse.Namespace) -> int:
     Orchestration:
 
         1. Expand ``--agent all`` to the registry agents (``mcp_registration.AGENT_NAMES``).
-        2. Resolve the desired ``cwd`` (``--cwd`` or ``Path.cwd()``) to an
-           absolute path via ``Path.resolve()`` and require it to be an
-           **existing directory** via ``mcp_registration.validate_cwd`` —
-           fail with exit 1 and a path message when it is not. A tree outside
-           the home and the process cwd is accepted and named by
-           ``mcp_registration.outside_root_warning`` instead of being refused
-           (issue #274).
+        2. Resolve the optional fixed ``cwd``: with no ``--cwd`` the entry omits
+           the field so each host launches the server in its session folder
+           (issue #432). An explicit ``--cwd`` is resolved via
+           ``Path.resolve()`` and must be an **existing directory** via
+           ``mcp_registration.validate_cwd`` — fail with exit 1 and a path
+           message when it is not; a tree outside the home and the process cwd
+           is accepted and named by ``mcp_registration.outside_root_warning``
+           instead of being refused (issue #274).
         3. For each agent: when opencode is selected and known env keys are
            present, print an informational stderr warning naming the dropped
            env NAMES (never values) and pointing at the README alternative.
@@ -766,7 +767,7 @@ def _cmd_mcp_add(args: argparse.Namespace) -> int:
            (a single-scope agent under ``--scope project`` prints the
            substitution to stderr here, before the read/merge/dry-run branch) →
            ``read_config`` (unreadable/malformed → print to stderr, return 1,
-           no backup/write) → ``build_entry`` (absolute cwd, env forwarding per
+           no backup/write) → ``build_entry`` (optional fixed cwd, env forwarding per
            agent, host timeout keys per agent) → ``merge`` (normalize Codex
            command string/array, preserve other servers, no write when
            unchanged) → ``--dry-run`` guard (no mutation) → ``backup`` (single
@@ -837,27 +838,29 @@ def _cmd_mcp_add(args: argparse.Namespace) -> int:
         if mismatch is not None:
             print(mismatch, file=sys.stderr)
 
-    # Resolve desired cwd for the entry (absolute, contained)
+    # Resolve an optional fixed cwd. With no --cwd the entry omits the field so
+    # the host launches the server in its session folder (dynamic, issue #432);
+    # an explicit --cwd is still pinned to that resolved absolute directory.
+    cwd_resolved: Path | None
     if cwd_raw is not None:
         cwd_resolved = Path(cwd_raw).resolve()
+        # ``--cwd`` must be an existing directory. The rule is existence, not
+        # containment (issue #274): the previous home/process-cwd gate refused
+        # legitimate trees and still accepted a nonexistent path under either root.
+        if not mcp_registration.validate_cwd(cwd_resolved):
+            print(
+                f"  X  --cwd {cwd_resolved} is not an existing directory",
+                file=sys.stderr,
+            )
+            return 1
+
+        # Informational: an explicit --cwd is the caller's declaration, so an
+        # unusual tree is accepted and named rather than refused (issue #274).
+        outside_warning = mcp_registration.outside_root_warning(cwd_resolved)
+        if outside_warning is not None:
+            print(outside_warning, file=sys.stderr)
     else:
-        cwd_resolved = Path.cwd().resolve()
-
-    # ``--cwd`` must be an existing directory. The rule is existence, not
-    # containment (issue #274): the previous home/process-cwd gate refused
-    # legitimate trees and still accepted a nonexistent path under either root.
-    if not mcp_registration.validate_cwd(cwd_resolved):
-        print(
-            f"  X  --cwd {cwd_resolved} is not an existing directory",
-            file=sys.stderr,
-        )
-        return 1
-
-    # Informational: an explicit --cwd is the caller's declaration, so an
-    # unusual tree is accepted and named rather than refused (issue #274).
-    outside_warning = mcp_registration.outside_root_warning(cwd_resolved)
-    if outside_warning is not None:
-        print(outside_warning, file=sys.stderr)
+        cwd_resolved = None
 
     env = mcp_registration.collect_env()
     overall = 0
@@ -2068,9 +2071,11 @@ def _build_parser() -> argparse.ArgumentParser:
             "config when missing, merges idempotently when present, preserves "
             "other servers, backs up the original to ``.bak`` (single file, "
             "overwrites), and writes atomically via tmp+os.replace. "
-            "``--cwd`` sets the server's working directory (absolute; it must "
-            "be an existing directory, and a tree outside the home is accepted "
-            "with a warning naming it). ``--user-config`` states the user-scope "
+            "By default the entry omits ``cwd`` so each host launches the server "
+            "in its session working directory (dynamic); ``--cwd`` pins an explicit "
+            "fixed directory instead (absolute; it must be an existing directory, "
+            "and a tree outside the home is accepted with a warning naming it). "
+            "``--user-config`` states the user-scope "
             "config file explicitly - it wins over the adapter's env override and "
             "the home default, and it is rejected with ``--agent all``. A YAML "
             "config edit preserves the rest of the document (comments, key order, "
@@ -2111,8 +2116,10 @@ def _build_parser() -> argparse.ArgumentParser:
     mcp_add.add_argument(
         "--cwd",
         help=(
-            "Working directory for the MCP server (absolute, must be an existing "
-            "directory; a tree outside the home is accepted with a warning)."
+            "Optional fixed working directory for the MCP server. Omitted by "
+            "default: the entry carries no cwd, so the host runs the server in "
+            "the session's working directory. An explicit value must be an "
+            "existing directory; a tree outside the home is accepted with a warning."
         ),
     )
     mcp_add.add_argument(

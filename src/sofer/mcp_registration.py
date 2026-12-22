@@ -11,13 +11,15 @@ The supported agent set and every per-agent capability live in the single
 resolution, entry building, merge/remove, native delegation and the
 env-drop probe all derive from it (#235, #142).
 
-Each agent has a distinct on-disk shape:
+Each agent has a distinct on-disk shape (entries omit ``cwd`` by default so the
+host launches the server in its session working directory; an explicit
+``--cwd`` adds the resolved absolute field):
 
-- opencode: ``opencode.json`` JSON ``mcp.sofer={type:"local",command:["sofer-mcp"],cwd}``
-- codex: ``config.toml`` TOML ``[mcp_servers.sofer] command,cwd,env_vars``
-- gemini: ``settings.json`` JSON ``mcpServers.sofer={command:"sofer-mcp",cwd,env}``
-- pi: ``mcp.json`` JSON ``mcpServers.sofer={command:"sofer-mcp",cwd,env}``
-- hermes: ``config.yaml`` YAML ``mcp_servers.sofer={command:"sofer-mcp",cwd,env}``,
+- opencode: ``opencode.json`` JSON ``mcp.sofer={type:"local",command:["sofer-mcp"]}``
+- codex: ``config.toml`` TOML ``[mcp_servers.sofer] command,env_vars``
+- gemini: ``settings.json`` JSON ``mcpServers.sofer={command:"sofer-mcp",env}``
+- pi: ``mcp.json`` JSON ``mcpServers.sofer={command:"sofer-mcp",env}``
+- hermes: ``config.yaml`` YAML ``mcp_servers.sofer={command:"sofer-mcp",env}``,
   written by the surgical :mod:`sofer._yaml` writer instead of a
   whole-document serialization.
 
@@ -619,11 +621,16 @@ def timeout_entry_keys(agent: AgentName, timeouts: Timeouts) -> dict[str, Any]:
 
 def build_entry(
     agent: AgentName,
-    cwd: Path,
+    cwd: Path | None,
     env: dict[str, str],
     timeouts: Timeouts | None = None,
 ) -> dict[str, Any]:
     """Build the desired ``sofer`` entry for *agent*.
+
+    When *cwd* is ``None`` the entry omits the ``cwd`` field so the host
+    launches the server in its session working directory (issue #432). A
+    non-``None`` *cwd* is written as the resolved absolute path for callers that
+    explicitly want a fixed location.
 
     Env forwarding rules:
     - codex: ``env_vars`` is the allow-list of known keys present in *env*
@@ -639,10 +646,13 @@ def build_entry(
     - opencode: no env forwarding (returns minimal entry); the entry stays
       env-less and the selection-time warning when env would be dropped is
       the CLI's responsibility
+    With no fixed cwd the entry omits ``cwd`` so the host launches the server
+    in its session working directory (dynamic; issue #432).
 
     Args:
         agent: Target agent.
-        cwd: Absolute, resolved working directory for the server.
+        cwd: Explicit fixed working directory for the server, or ``None`` to
+            omit it and let the host use the session cwd.
         env: Mapping of env keys to values (typically filtered
             ``os.environ``).
         timeouts: Host deadlines to write, or ``None`` to write none (the
@@ -653,12 +663,12 @@ def build_entry(
         Entry dict ready to merge into the agent's config.
     """
     spec = _adapter(agent)
-    cwd_str = str(cwd.resolve())
     entry: dict[str, Any] = {}
     if spec["adds_type_local"]:
         entry["type"] = "local"
     entry["command"] = ["sofer-mcp"] if spec["command"] == "array" else "sofer-mcp"
-    entry["cwd"] = cwd_str
+    if cwd is not None:
+        entry["cwd"] = str(cwd.resolve())
     if timeouts is not None:
         entry.update(timeout_entry_keys(agent, timeouts))
     if spec["env"] == "allow_list":
@@ -966,7 +976,7 @@ def probe_native(agent: AgentName, timeout: float = 3.0) -> bool:
 
 def delegate_add(
     agent: AgentName,
-    cwd: Path,
+    cwd: Path | None,
     env_keys: list[str],
     scope: Scope = "user",
     timeouts: Timeouts | None = None,
@@ -984,7 +994,8 @@ def delegate_add(
 
     Args:
         agent: Target agent.
-        cwd: Resolved cwd for the server.
+        cwd: Explicit fixed cwd for the server, or ``None`` to omit ``--cwd``
+            so the host uses its session working directory.
         env_keys: Env NAMES required by the registration. Non-empty declines
             for agents whose native CLI cannot forward NAME references.
         scope: Requested ``"user"`` or ``"project"`` scope; forwarded as
@@ -1009,7 +1020,9 @@ def delegate_add(
     cmd = [exe, "mcp", "add"]
     if spec is not None and spec["native_scope"]:
         cmd += ["--scope", scope]
-    cmd += ["sofer", "--command", "sofer-mcp", "--cwd", str(cwd)]
+    cmd += ["sofer", "--command", "sofer-mcp"]
+    if cwd is not None:
+        cmd += ["--cwd", str(cwd)]
     try:
         result = subprocess.run(cmd, timeout=3.0, capture_output=True)
     except (subprocess.TimeoutExpired, OSError):

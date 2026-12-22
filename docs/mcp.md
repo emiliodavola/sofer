@@ -247,17 +247,19 @@ supplied). `.tsv` stays tab-delimited; the explicit delimiter applies to
 
 `sofer mcp doctor` validates the registered `sofer` entry read-only in addition
 to measuring the cold start: config existence/readability, entry presence
-(including opencode's `mcp.servers.sofer` layout), command resolution, `cwd`
-existence and directory status, and any declared `--root` / `SOFER_MCP_ROOT`
-path. A broken registration names the agent, config path, broken field, path
-and the `sofer mcp add --agent <agent> --cwd <existing-dir>` repair command,
-and exits `1`; an unregistered agent is distinguished as `not_registered`.
-Never edit the host config by hand while the host is running.
+(including opencode's `mcp.servers.sofer` layout), command resolution, an
+explicit `cwd` when present (its absence is the dynamic default), and any
+declared `--root` / `SOFER_MCP_ROOT` path. A broken registration names the
+agent, config path, broken field, path and the `sofer mcp add --agent <agent>`
+repair command, and exits `1`; an unregistered agent is distinguished as
+`not_registered`. Never edit the host config by hand while the host is running.
 
-A host that validates `cwd` before spawning the server reports a stale entry as
-`NotFound: FileSystem.access (<configured-cwd>)` (OpenCode) rather than
-`sofer-mcp`'s own refusal. Run `sofer mcp doctor --agent opencode` to locate
-the broken field and re-register it; see
+Registered entries omit `cwd` by default so each host launches `sofer-mcp` in
+the session's working directory; only an explicit `--cwd` pins a static path. A
+host that validates `cwd` before spawning the server reports a legacy stale
+entry as `NotFound: FileSystem.access (<configured-cwd>)` (OpenCode) rather than
+`sofer-mcp`'s own refusal. Run `sofer mcp doctor --agent opencode` to locate the
+broken field and re-register without `--cwd` to restore dynamic behavior; see
 [Troubleshooting](troubleshooting.md#stale-registered-cwd).
 
 ## Compatibility

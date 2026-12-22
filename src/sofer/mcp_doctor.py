@@ -26,6 +26,12 @@ Three contracts this module keeps deliberately:
 - **The values are single-sourced.** Every key and value a row reports comes from
   :func:`sofer.mcp_registration.timeout_entry_keys`, so the doctor cannot disagree
   with what ``mcp add`` writes.
+
+It also performs a read-only registration check (issue #432): for each selected
+agent it validates the config file, entry presence, command resolution, an
+explicit ``cwd`` when present (absence is the valid dynamic default), and any
+declared ``--root``/``SOFER_MCP_ROOT`` path, reporting findings with the agent,
+config path, field, path and repair command in both human and JSON output.
 """
 
 from __future__ import annotations
@@ -344,11 +350,12 @@ def check_registration(
     """Validate one agent's registered ``sofer`` entry without writing anything.
 
     Checks the config exists and parses, the ``sofer`` entry is present (both
-    opencode layouts are accepted), the configured command resolves, ``cwd`` is
-    an existing directory, and every declared ``--root`` / ``SOFER_MCP_ROOT``
-    path in the entry is an existing directory. A missing config or missing
-    entry is reported as ``not_registered``; an entry that is present but
-    unusable is ``broken``.
+    opencode layouts are accepted), the configured command resolves, an explicit
+    ``cwd`` (when present) is an existing directory — absence means the host
+    launches in its session cwd — and every declared ``--root`` /
+    ``SOFER_MCP_ROOT`` path is an existing directory. A missing config or
+    missing entry is reported as ``not_registered``; an entry that is present
+    but unusable is ``broken``.
 
     Args:
         agent: Registry agent name.
@@ -433,8 +440,12 @@ def _check(
 
 
 def _repair_command(agent: str, scope: str) -> str:
-    """Return the exact ``sofer mcp add`` remedy for *agent* and *scope*."""
-    parts = ["sofer mcp add", f"--agent {agent}", "--cwd <existing-dir>"]
+    """Return the exact ``sofer mcp add`` remedy for *agent* and *scope*.
+
+    The default registration is dynamic (omits ``cwd``), so the remedy restores
+    the host's session-cwd behavior instead of pinning another directory.
+    """
+    parts = ["sofer mcp add", f"--agent {agent}"]
     if scope == "project":
         parts.append("--scope project")
     return " ".join(parts)
@@ -503,7 +514,9 @@ def _cwd_findings(
     entry: Mapping[str, object],
     remedy: str,
 ) -> list[RegistrationFinding]:
-    """Check that the entry's ``cwd`` exists and is a directory."""
+    """Check an explicit ``cwd`` when present; omission is dynamic and valid."""
+    if "cwd" not in entry or entry.get("cwd") is None:
+        return []
     value = entry.get("cwd")
     if not isinstance(value, str) or not value.strip():
         return [
@@ -511,7 +524,7 @@ def _cwd_findings(
                 code="cwd_missing",
                 field="cwd",
                 path=None,
-                message="cwd is missing from the entry",
+                message="cwd must be omitted for dynamic resolution or be a non-empty path",
                 remedy=remedy,
             )
         ]

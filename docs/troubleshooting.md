@@ -103,9 +103,10 @@ timeout keys with `--no-timeout`.
 
 ### Stale registered `cwd`
 
-OpenCode validates the configured `cwd` before it spawns `sofer-mcp`. When the
-directory was moved or deleted, or the config was copied to another machine,
-the host refuses to launch the server and logs:
+OpenCode validates a configured `cwd` before it spawns `sofer-mcp`. A legacy
+registration that pinned a fixed directory breaks when that directory is moved
+or deleted, or when the config is copied to another machine: the host refuses
+to launch the server and logs:
 
 ```text
 level=WARN message="mcp connect failed" server=sofer status.status=failed
@@ -113,22 +114,24 @@ status.error="NotFound: FileSystem.access (<configured-cwd>)"
 ```
 
 The host error names neither `sofer` nor the remedy, and `sofer-mcp` never
-runs, so its own startup refusal is never reached.
+runs, so its own startup refusal is never reached. Current registrations avoid
+this by omitting `cwd`, so each host launches `sofer-mcp` in the session's
+working directory; `--cwd` is only an explicit fixed override.
 
 `sofer mcp doctor --agent opencode` checks the actual registered entry without
 writing anything: the config exists and parses, the `sofer` entry is present
 (including opencode's `mcp.servers.sofer` layout), the configured command
-resolves, `cwd` exists and is a directory, and any declared `--root` /
-`SOFER_MCP_ROOT` path exists too. A broken registration reports the agent,
-config path, broken field, resolved path and the repair command, and the
-command exits `1`; an agent with no config or no entry is reported as
-`not_registered`. Repair a stale entry with:
+resolves, an explicit `cwd` (when present) exists and is a directory, and any
+declared `--root` / `SOFER_MCP_ROOT` path exists too. A broken registration
+reports the agent, config path, broken field, resolved path and the repair
+command, and the command exits `1`; an agent with no config or no entry is
+reported as `not_registered`. Repair a stale fixed entry with:
 
 ```bash
-sofer mcp add --agent opencode --cwd <existing-dir>
+sofer mcp add --agent opencode
 ```
 
-or edit/remove the entry in the config file named by the report. The same
+That omits `cwd` again, restoring the dynamic session directory. The same
 check covers every registered agent when `--agent` is omitted, and accepts
 `--scope project` and `--user-config PATH` for non-default config locations.
 
