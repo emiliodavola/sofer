@@ -491,6 +491,40 @@ def _infer_fmt(path: Path) -> str:
     return "json"
 
 
+def locate_entry(agent: AgentName, doc: Mapping[str, object]) -> tuple[object | None, str, bool]:
+    """Locate the ``sofer`` entry in *doc* for *agent* (read-only, #432).
+
+    Most adapters keep the entry at ``<key>.sofer``. opencode has two layouts
+    in the wild: the v1 flat ``mcp.sofer`` this package writes (and v2 still
+    reads by normalizing in memory), and the v2-native ``mcp.servers.sofer``.
+    Both are accepted in that order.
+
+    Args:
+        agent: Registry agent key.
+        doc: Parsed configuration document.
+
+    Returns:
+        ``(value, field, found)`` where *field* is the dotted path searched or
+        the one that matched, and *found* distinguishes an absent entry from
+        one present with a falsey value (for example ``null``).
+    """
+    key = _adapter(agent)["key"]
+    fields = [f"{key}.sofer"]
+    if agent == "opencode":
+        fields.append(f"{key}.servers.sofer")
+    for field in fields:
+        node: object = doc
+        present = True
+        for part in field.split("."):
+            if not isinstance(node, Mapping) or part not in node:
+                present = False
+                break
+            node = node[part]
+        if present:
+            return node, field, True
+    return None, fields[0], False
+
+
 def read_config(path: Path) -> tuple[dict[str, object], str]:
     """Read *path* and return ``(doc, fmt)``.
 

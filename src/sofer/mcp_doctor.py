@@ -31,13 +31,16 @@ Three contracts this module keeps deliberately:
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from sofer import mcp_registration
@@ -70,6 +73,16 @@ _STDERR_TAIL_CHARS: int = 400
 #: How long to wait for a killed child to be reaped.
 _REAP_TIMEOUT_SECONDS: float = 5.0
 
+#: Registration check statuses (#432). ``not_registered`` is neutral (no config
+#: or no ``sofer`` entry); ``broken`` is an entry that cannot launch correctly.
+_REGISTRATION_OK: str = "ok"
+_REGISTRATION_NOT_REGISTERED: str = "not_registered"
+_REGISTRATION_BROKEN: str = "broken"
+
+#: Finding codes that mean "there is nothing registered here", not "broken".
+#: A broken entry changes the exit code; an unregistered agent does not.
+_NOT_REGISTERED_CODES: frozenset[str] = frozenset({"config_missing", "entry_missing"})
+
 
 @dataclass(frozen=True)
 class EntryPoint:
@@ -99,6 +112,61 @@ class Measurement:
     elapsed_ms: int
     ok: bool
     error: str | None = None
+
+
+@dataclass(frozen=True)
+class RegistrationFinding:
+    """One reason a registered entry is not usable (issue #432).
+
+    Attributes:
+        code: Stable machine key (``config_missing``, ``config_unreadable``,
+            ``entry_missing``, ``entry_invalid``, ``command_missing``,
+            ``command_not_found``, ``cwd_missing``, ``cwd_not_found``,
+            ``cwd_not_directory``, ``root_missing``, ``root_not_found`` or
+            ``root_not_directory``).
+        field: Broken entry field (``config``, ``cwd``, ``command``,
+            ``command.--root``, ``env.SOFER_MCP_ROOT``, ...).
+        path: Resolved/configured path the finding concerns, when there is one.
+        message: Human-readable explanation naming the path and the problem.
+        remedy: Exact repair command, or the manual edit hint.
+    """
+
+    code: str
+    field: str
+    path: str | None
+    message: str
+    remedy: str
+
+
+@dataclass(frozen=True)
+class RegistrationCheck:
+    """Read-only validation of one agent's registered ``sofer`` entry (#432).
+
+    Attributes:
+        agent: Registry agent name.
+        scope: Config scope checked (``"user"`` or ``"project"``).
+        config_path: Config file inspected.
+        entry_path: Dotted path of the entry, or ``None`` when absent.
+        status: ``"ok"``, ``"not_registered"`` or ``"broken"``.
+        findings: Every problem found, in check order; empty when status is ok.
+    """
+
+    agent: str
+    scope: str
+    config_path: str
+    entry_path: str | None
+    status: str
+    findings: tuple[RegistrationFinding, ...]
+
+    @property
+    def ok(self) -> bool:
+        """Whether the entry is registered and valid."""
+        return self.status == _REGISTRATION_OK
+
+    @property
+    def broken(self) -> bool:
+        """Whether the entry exists but cannot launch as configured."""
+        return self.status == _REGISTRATION_BROKEN
 
 
 @dataclass(frozen=True)
@@ -133,6 +201,7 @@ class Report:
         budget_seconds: The configured connect deadline the measurement is compared to.
         exceeds_budget: Whether the measurement is above that deadline.
         guidance: What to raise when it is, naming both flags; ``None`` otherwise.
+        registrations: Read-only registration checks, in the requested order.
     """
 
     measurement: Measurement
@@ -140,6 +209,7 @@ class Report:
     budget_seconds: int
     exceeds_budget: bool
     guidance: str | None
+    registrations: tuple[RegistrationCheck, ...] = ()
 
 
 def resolve_entry_point(which: Callable[[str], str | None] | None = None) -> EntryPoint:
@@ -233,12 +303,364 @@ def agent_rows(agents: Iterable[str], timeouts: mcp_registration.Timeouts) -> tu
     return tuple(rows)
 
 
+def check_registrations(
+    agents: Iterable[str],
+    *,
+    scope: mcp_registration.Scope = "user",
+    cwd: Path | None = None,
+    user_config: str | None = None,
+    which: Callable[[str], str | None] | None = None,
+) -> tuple[RegistrationCheck, ...]:
+    """Validate each selected agent's registered entry read-only (issue #432).
+
+    Args:
+        agents: Registry agent names, in the order to report.
+        scope: Config scope to resolve for each agent.
+        cwd: Project directory anchor for ``scope="project"``.
+        user_config: Explicit user-scope config **file** (single-agent only).
+        which: ``shutil.which``-compatible lookup, injected for tests.
+
+    Returns:
+        One :class:`RegistrationCheck` per agent, in the requested order.
+    """
+    return tuple(
+        check_registration(
+            agent,
+            mcp_registration.resolve_config_path(agent, scope, cwd, user_config),
+            scope=scope,
+            which=which,
+        )
+        for agent in agents
+    )
+
+
+def check_registration(
+    agent: str,
+    config_path: Path,
+    *,
+    scope: mcp_registration.Scope = "user",
+    which: Callable[[str], str | None] | None = None,
+) -> RegistrationCheck:
+    """Validate one agent's registered ``sofer`` entry without writing anything.
+
+    Checks the config exists and parses, the ``sofer`` entry is present (both
+    opencode layouts are accepted), the configured command resolves, ``cwd`` is
+    an existing directory, and every declared ``--root`` / ``SOFER_MCP_ROOT``
+    path in the entry is an existing directory. A missing config or missing
+    entry is reported as ``not_registered``; an entry that is present but
+    unusable is ``broken``.
+
+    Args:
+        agent: Registry agent name.
+        config_path: Config file to inspect.
+        scope: Config scope that produced *config_path* (used in the remedy).
+        which: ``shutil.which``-compatible lookup, injected for tests.
+
+    Returns:
+        The :class:`RegistrationCheck` with every finding found.
+    """
+    remedy = _repair_command(agent, scope)
+    config_text = str(config_path)
+    if not config_path.exists():
+        finding = RegistrationFinding(
+            code="config_missing",
+            field="config",
+            path=config_text,
+            message=f"config file does not exist: {config_text}",
+            remedy=remedy,
+        )
+        return _check(agent, scope, config_text, None, (finding,))
+    try:
+        doc, _fmt = mcp_registration.read_config(config_path)
+    except Exception as exc:
+        finding = RegistrationFinding(
+            code="config_unreadable",
+            field="config",
+            path=config_text,
+            message=f"config file is unreadable or malformed: {config_text}: {exc}",
+            remedy=remedy,
+        )
+        return _check(agent, scope, config_text, None, (finding,))
+    value, entry_field, found = mcp_registration.locate_entry(agent, doc)
+    if not found:
+        finding = RegistrationFinding(
+            code="entry_missing",
+            field=entry_field,
+            path=None,
+            message=f"no 'sofer' entry at {entry_field} in {config_text}",
+            remedy=remedy,
+        )
+        return _check(agent, scope, config_text, None, (finding,))
+    if not isinstance(value, Mapping):
+        finding = RegistrationFinding(
+            code="entry_invalid",
+            field=entry_field,
+            path=None,
+            message=f"'{entry_field}' is not a mapping in {config_text}",
+            remedy=remedy,
+        )
+        return _check(agent, scope, config_text, entry_field, (finding,))
+    entry: Mapping[str, object] = value
+    findings: list[RegistrationFinding] = []
+    findings.extend(_command_findings(entry, which, remedy))
+    findings.extend(_cwd_findings(entry, remedy))
+    findings.extend(_root_findings(entry, remedy))
+    return _check(agent, scope, config_text, entry_field, tuple(findings))
+
+
+def _check(
+    agent: str,
+    scope: str,
+    config_path: str,
+    entry_path: str | None,
+    findings: tuple[RegistrationFinding, ...],
+) -> RegistrationCheck:
+    """Build a :class:`RegistrationCheck` and derive its status."""
+    if not findings:
+        status = _REGISTRATION_OK
+    elif all(finding.code in _NOT_REGISTERED_CODES for finding in findings):
+        status = _REGISTRATION_NOT_REGISTERED
+    else:
+        status = _REGISTRATION_BROKEN
+    return RegistrationCheck(
+        agent=agent,
+        scope=scope,
+        config_path=config_path,
+        entry_path=entry_path,
+        status=status,
+        findings=findings,
+    )
+
+
+def _repair_command(agent: str, scope: str) -> str:
+    """Return the exact ``sofer mcp add`` remedy for *agent* and *scope*."""
+    parts = ["sofer mcp add", f"--agent {agent}", "--cwd <existing-dir>"]
+    if scope == "project":
+        parts.append("--scope project")
+    return " ".join(parts)
+
+
+def _command_tokens(value: object) -> list[str]:
+    """Normalize an entry ``command`` to argv tokens (empty when absent)."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        return [stripped] if stripped else []
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return []
+
+
+def _command_resolves(token: str, which: Callable[[str], str | None] | None) -> bool:
+    """Whether the command *token* resolves as a path or on ``PATH``."""
+    lookup = which or shutil.which
+    candidate = Path(token).expanduser()
+    has_separator = any(sep and sep in token for sep in (os.sep, os.altsep))
+    if candidate.is_absolute() or has_separator:
+        return candidate.is_file()
+    return lookup(token) is not None
+
+
+def _command_findings(
+    entry: Mapping[str, object],
+    which: Callable[[str], str | None] | None,
+    remedy: str,
+) -> list[RegistrationFinding]:
+    """Check that the configured command is present and resolves."""
+    tokens = _command_tokens(entry.get("command"))
+    if not tokens or not tokens[0].strip():
+        return [
+            RegistrationFinding(
+                code="command_missing",
+                field="command",
+                path=None,
+                message="command is missing from the entry",
+                remedy=remedy,
+            )
+        ]
+    token = tokens[0]
+    if _command_resolves(token, which):
+        return []
+    return [
+        RegistrationFinding(
+            code="command_not_found",
+            field="command",
+            path=token,
+            message=f"command '{token}' does not resolve on PATH",
+            remedy=remedy,
+        )
+    ]
+
+
+def _resolve_declared_path(value: str) -> Path:
+    """Expand and resolve a path declared in an entry."""
+    try:
+        return Path(value).expanduser().resolve()
+    except OSError:
+        return Path(value).expanduser()
+
+
+def _cwd_findings(
+    entry: Mapping[str, object],
+    remedy: str,
+) -> list[RegistrationFinding]:
+    """Check that the entry's ``cwd`` exists and is a directory."""
+    value = entry.get("cwd")
+    if not isinstance(value, str) or not value.strip():
+        return [
+            RegistrationFinding(
+                code="cwd_missing",
+                field="cwd",
+                path=None,
+                message="cwd is missing from the entry",
+                remedy=remedy,
+            )
+        ]
+    resolved = _resolve_declared_path(value)
+    path_text = str(resolved)
+    if not resolved.exists():
+        return [
+            RegistrationFinding(
+                code="cwd_not_found",
+                field="cwd",
+                path=path_text,
+                message=f"cwd '{path_text}' does not exist",
+                remedy=remedy,
+            )
+        ]
+    if not resolved.is_dir():
+        return [
+            RegistrationFinding(
+                code="cwd_not_directory",
+                field="cwd",
+                path=path_text,
+                message=f"cwd '{path_text}' is not a directory",
+                remedy=remedy,
+            )
+        ]
+    return []
+
+
+def _is_variable_reference(value: str) -> bool:
+    """Whether a declared value is a host-resolved env reference, not a path."""
+    stripped = value.strip()
+    return (
+        stripped.startswith("$")
+        or "${" in stripped
+        or (stripped.startswith("%") and stripped.endswith("%"))
+    )
+
+
+def _scan_root_tokens(prefix: str, tokens: list[str]) -> list[tuple[str, str | None]]:
+    """Extract ``--root PATH`` / ``--root=PATH`` declarations from argv tokens."""
+    roots: list[tuple[str, str | None]] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--root":
+            if index + 1 < len(tokens):
+                roots.append((f"{prefix}.--root", tokens[index + 1]))
+                index += 2
+                continue
+            roots.append((f"{prefix}.--root", None))
+            index += 1
+            continue
+        if token.startswith("--root="):
+            roots.append((f"{prefix}.--root", token.split("=", 1)[1]))
+        index += 1
+    return roots
+
+
+def _scan_root_string(prefix: str, value: str) -> list[tuple[str, str | None]]:
+    """Extract a ``--root`` declaration embedded in a command/args string."""
+    if "--root" not in value:
+        return []
+    match = re.search(r"--root(?:=|\s+)(?:\"([^\"]*)\"|'([^']*)'|(\S+))", value)
+    if match is not None:
+        raw = next(group for group in match.groups() if group is not None)
+        return [(f"{prefix}.--root", raw)]
+    if re.search(r"(?:^|\s)--root(?:\s|$)", value):
+        return [(f"{prefix}.--root", None)]
+    return []
+
+
+def _declared_roots(entry: Mapping[str, object]) -> list[tuple[str, str | None]]:
+    """Collect every ``--root`` / ``SOFER_MCP_ROOT`` path declared in *entry*."""
+    roots: list[tuple[str, str | None]] = []
+    command_tokens = _command_tokens(entry.get("command"))
+    roots.extend(_scan_root_tokens("command", command_tokens[1:]))
+    raw_command = entry.get("command")
+    if isinstance(raw_command, str):
+        roots.extend(_scan_root_string("command", raw_command))
+    raw_args = entry.get("args")
+    if isinstance(raw_args, list):
+        roots.extend(_scan_root_tokens("args", [str(item) for item in raw_args]))
+    elif isinstance(raw_args, str):
+        roots.extend(_scan_root_string("args", raw_args))
+    for prefix in ("env", "environment"):
+        mapping = entry.get(prefix)
+        if isinstance(mapping, Mapping) and "SOFER_MCP_ROOT" in mapping:
+            raw = mapping["SOFER_MCP_ROOT"]
+            roots.append(
+                (
+                    f"{prefix}.SOFER_MCP_ROOT",
+                    raw if isinstance(raw, str) else None,
+                )
+            )
+    return roots
+
+
+def _root_findings(
+    entry: Mapping[str, object],
+    remedy: str,
+) -> list[RegistrationFinding]:
+    """Check every declared ``--root`` / ``SOFER_MCP_ROOT`` path."""
+    findings: list[RegistrationFinding] = []
+    for field, raw in _declared_roots(entry):
+        if raw is None or not raw.strip():
+            findings.append(
+                RegistrationFinding(
+                    code="root_missing",
+                    field=field,
+                    path=None,
+                    message=f"declared root via {field} has no path",
+                    remedy=remedy,
+                )
+            )
+            continue
+        if _is_variable_reference(raw):
+            continue
+        resolved = _resolve_declared_path(raw)
+        path_text = str(resolved)
+        if not resolved.exists():
+            findings.append(
+                RegistrationFinding(
+                    code="root_not_found",
+                    field=field,
+                    path=path_text,
+                    message=f"declared root '{path_text}' ({field}) does not exist",
+                    remedy=remedy,
+                )
+            )
+        elif not resolved.is_dir():
+            findings.append(
+                RegistrationFinding(
+                    code="root_not_directory",
+                    field=field,
+                    path=path_text,
+                    message=f"declared root '{path_text}' ({field}) is not a directory",
+                    remedy=remedy,
+                )
+            )
+    return findings
+
+
 def build_report(
     agents: Iterable[str],
     *,
     measurement: Measurement,
     timeouts: mcp_registration.Timeouts,
     budget_seconds: int,
+    registrations: tuple[RegistrationCheck, ...] = (),
 ) -> Report:
     """Collate a measurement and the per-agent rows into one report.
 
@@ -268,6 +690,7 @@ def build_report(
         budget_seconds=budget_seconds,
         exceeds_budget=exceeds,
         guidance=guidance,
+        registrations=registrations,
     )
 
 
@@ -287,7 +710,7 @@ def to_payload(report: Report, *, exit_code: int) -> dict[str, Any]:
     return {
         "ok": measurement.ok and exit_code == 0,
         "exit_code": exit_code,
-        "message": _summary(measurement, report.budget_seconds),
+        "message": _summary(measurement, report.budget_seconds, report.registrations),
         "entry_point": measurement.entry_point,
         "measured_ms": measurement.elapsed_ms,
         "connect_timeout_seconds": report.budget_seconds,
@@ -303,6 +726,27 @@ def to_payload(report: Report, *, exit_code: int) -> dict[str, Any]:
                 "note": row.note,
             }
             for row in report.rows
+        ],
+        "registrations": [
+            {
+                "agent": check.agent,
+                "scope": check.scope,
+                "config_path": check.config_path,
+                "status": check.status,
+                "ok": check.ok,
+                "entry_path": check.entry_path,
+                "findings": [
+                    {
+                        "code": finding.code,
+                        "field": finding.field,
+                        "path": finding.path,
+                        "message": finding.message,
+                        "remedy": finding.remedy,
+                    }
+                    for finding in check.findings
+                ],
+            }
+            for check in report.registrations
         ],
     }
 
@@ -352,25 +796,55 @@ def render_human(report: Report) -> str:
     if report.guidance:
         lines.append("")
         lines.append(f"  !  {report.guidance}")
+    lines.append("")
+    lines.append("Registered entries (read-only):")
+    if not report.registrations:
+        lines.append("  (not checked)")
+    for check in report.registrations:
+        label = {
+            _REGISTRATION_OK: "OK",
+            _REGISTRATION_NOT_REGISTERED: "NOT REGISTERED",
+            _REGISTRATION_BROKEN: "BROKEN",
+        }.get(check.status, check.status.upper())
+        lines.append(f"  {check.agent:<10} {label:<14} {check.config_path}")
+        if check.entry_path:
+            lines.append(f"      entry: {check.entry_path}")
+        for finding in check.findings:
+            lines.append(f"      {finding.code}: {finding.message}")
+            if finding.path is not None:
+                lines.append(f"      field: {finding.field}  path: {finding.path}")
+            else:
+                lines.append(f"      field: {finding.field}")
+            lines.append(f"      fix:   {finding.remedy}")
     return "\n".join(lines) + "\n"
 
 
-def _summary(measurement: Measurement, budget_seconds: int) -> str:
+def _summary(
+    measurement: Measurement,
+    budget_seconds: int,
+    registrations: tuple[RegistrationCheck, ...] = (),
+) -> str:
     """Return the one-line status message carried by the JSON payload.
 
     Args:
         measurement: The measurement to summarize.
         budget_seconds: The configured connect deadline.
+        registrations: Registration checks to summarize.
 
     Returns:
         A single sentence, never empty.
     """
     if not measurement.ok:
-        return f"could not measure the cold start: {measurement.error}"
-    return (
-        f"measured cold start {measurement.elapsed_ms} ms against a "
-        f"{budget_seconds} s connect deadline"
-    )
+        message = f"could not measure the cold start: {measurement.error}"
+    else:
+        message = (
+            f"measured cold start {measurement.elapsed_ms} ms against a "
+            f"{budget_seconds} s connect deadline"
+        )
+    broken = sum(1 for check in registrations if check.broken)
+    if broken:
+        return f"{message}; {broken} broken registration(s)"
+    return message
 
 
 def _initialize_request() -> dict[str, Any]:
