@@ -96,9 +96,41 @@ sofer mcp doctor --agent opencode --json
 `doctor` spawns the server (or the module entry point when the console script is
 not on `PATH`) and times the stdio `initialize` round trip. The budget is
 `[tool.sofer] mcp_connect_timeout_seconds`; exceeding it is informational and
-never changes the exit code. Raise the written deadline with
-`sofer mcp add --connect-timeout SECONDS`, or omit the timeout keys with
-`--no-timeout`.
+never changes the exit code. It also validates the registered entries
+read-only; see [Stale registered `cwd`](#stale-registered-cwd) below. Raise the
+written deadline with `sofer mcp add --connect-timeout SECONDS`, or omit the
+timeout keys with `--no-timeout`.
+
+### Stale registered `cwd`
+
+OpenCode validates the configured `cwd` before it spawns `sofer-mcp`. When the
+directory was moved or deleted, or the config was copied to another machine,
+the host refuses to launch the server and logs:
+
+```text
+level=WARN message="mcp connect failed" server=sofer status.status=failed
+status.error="NotFound: FileSystem.access (<configured-cwd>)"
+```
+
+The host error names neither `sofer` nor the remedy, and `sofer-mcp` never
+runs, so its own startup refusal is never reached.
+
+`sofer mcp doctor --agent opencode` checks the actual registered entry without
+writing anything: the config exists and parses, the `sofer` entry is present
+(including opencode's `mcp.servers.sofer` layout), the configured command
+resolves, `cwd` exists and is a directory, and any declared `--root` /
+`SOFER_MCP_ROOT` path exists too. A broken registration reports the agent,
+config path, broken field, resolved path and the repair command, and the
+command exits `1`; an agent with no config or no entry is reported as
+`not_registered`. Repair a stale entry with:
+
+```bash
+sofer mcp add --agent opencode --cwd <existing-dir>
+```
+
+or edit/remove the entry in the config file named by the report. The same
+check covers every registered agent when `--agent` is omitted, and accepts
+`--scope project` and `--user-config PATH` for non-default config locations.
 
 Long tool calls reset their own deadline through progress notifications. Their
 `tools/list` descriptions say so and name the expected duration. See

@@ -92,9 +92,11 @@ La misma instalación incluye el servidor `sofer-mcp`. Registralo con un agente 
 
 ```bash
 sofer mcp add --agent <agent>
+sofer mcp doctor --agent <agent>   # check the registration and measure the cold start
 ```
 
-El comando escribe la configuración MCP del host; `--scope` y `--cwd` controlan dónde. Ver
+El comando escribe la configuración MCP del host; `--scope` y `--cwd` controlan dónde.
+`mcp doctor` valida la entrada registrada en modo solo lectura y mide el arranque. Ver
 [configuración de agentes](docs/agent-setup.md) para el registro y [servidor MCP](docs/mcp.md)
 para la superficie de tools.
 

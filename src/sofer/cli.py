@@ -1168,34 +1168,52 @@ min_total_size_mb = 0.0
 
 
 def _cmd_mcp_doctor(args: argparse.Namespace) -> int:
-    """Measure the real ``sofer-mcp`` cold start and report it against the written deadline.
+    """Measure the real ``sofer-mcp`` cold start and validate registrations read-only.
 
     Orchestration:
 
-        1. Resolve the entry point: the ``sofer-mcp`` console script when it is on
+        1. Resolve the selected agents and config scope; reject ``--user-config``
+           with ``--agent all`` (one file cannot name every agent's config).
+        2. Validate each registered entry read-only through
+           ``mcp_doctor.check_registrations`` — config existence/readability,
+           entry presence (both opencode layouts), command resolution, ``cwd``
+           and any declared ``--root``/``SOFER_MCP_ROOT`` path (issue #432).
+        3. Resolve the entry point: the ``sofer-mcp`` console script when it is on
            ``PATH``, else the module entry point (issue #322).
-        2. Measure the stdio ``initialize`` round trip, using the configured
+        4. Measure the stdio ``initialize`` round trip, using the configured
            ``[tool.sofer] mcp_connect_timeout_seconds`` as the budget - the same
            value ``mcp add`` writes, never a literal here (AGENTS.md rule 1).
-        3. Collate the per-agent rows from ``timeout_entry_keys``, so the report
+        5. Collate the per-agent rows from ``timeout_entry_keys``, so the report
            cannot disagree with what registration writes, and repeat
            ``dropped_timeout_note`` for an agent whose schema accepts no key.
-        4. Print the report and return 0 even when the measurement exceeds the
-           budget - the same informational contract as the timeout and env-drop
-           notes. Only "nothing could be measured" returns 1. This command never
-           reads a config file and never writes one.
+        6. Print the report. A slow measurement still exits 0 (issue #322's
+           informational contract); a broken registration exits 1, while a
+           missing config/entry is reported as ``not_registered`` and keeps 0.
+           This command never writes a config file.
 
     Args:
-        args: Parsed arguments carrying ``--agent`` and ``--json``.
+        args: Parsed arguments carrying ``--agent``, ``--scope``,
+            ``--user-config`` and ``--json``.
 
     Returns:
-        0 when a launch was measured (whatever it measured), else 1.
+        0 when the measurement succeeded and no registration is broken, else 1.
     """
     raw_agent: str | None = getattr(args, "agent", None)
     agents: list[str] = (
         list(mcp_registration.AGENT_NAMES) if raw_agent in (None, "all") else [raw_agent]
     )
+    scope_raw: str = getattr(args, "scope", "user")
+    scope = cast(mcp_registration.Scope, scope_raw)
+    user_config: str | None = getattr(args, "user_config", None)
     as_json = bool(getattr(args, "json", False))
+    if user_config is not None and user_config.strip() and raw_agent == "all":
+        print(
+            "  X  --user-config cannot be combined with --agent all: each agent "
+            "has its own config file",
+            file=sys.stderr,
+        )
+        return 1
+    checks = mcp_doctor.check_registrations(agents, scope=scope, user_config=user_config)
     timeouts = mcp_registration.Timeouts(
         request_seconds=config.MCP_REQUEST_TIMEOUT_SECONDS,
         connect_seconds=config.MCP_CONNECT_TIMEOUT_SECONDS,
@@ -1209,8 +1227,10 @@ def _cmd_mcp_doctor(args: argparse.Namespace) -> int:
         measurement=measurement,
         timeouts=timeouts,
         budget_seconds=config.MCP_CONNECT_TIMEOUT_SECONDS,
+        registrations=checks,
     )
-    exit_code = 0 if measurement.ok else 1
+    broken_registration = any(check.broken for check in checks)
+    exit_code = 0 if measurement.ok and not broken_registration else 1
     if as_json:
         print(mcp_doctor.render_json(report, exit_code=exit_code))
     elif measurement.ok:
@@ -2180,7 +2200,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     mcp_doctor_parser = mcp_sub.add_parser(
         "doctor",
-        help="Measure the real sofer-mcp cold start and print the deadline to configure.",
+        help="Measure the real sofer-mcp cold start and validate registrations.",
         description=(
             "Measure the real launch: spawn ``sofer-mcp`` (or the module entry "
             "point when the console script is not on PATH) and time the stdio "
@@ -2190,14 +2210,33 @@ def _build_parser() -> argparse.ArgumentParser:
             "``sofer mcp add`` would write, so the two can be compared. The budget "
             "is ``[tool.sofer] mcp_connect_timeout_seconds``. Informational: "
             "exceeding the budget never changes the exit code, because a slow "
-            "machine is not a broken registration. Reads and writes nothing."
+            "machine is not a broken registration. It also validates the "
+            "registered ``sofer`` entry read-only: config existence/validity, "
+            "entry presence (including opencode's mcp.servers.sofer layout), "
+            "command resolution, cwd existence/directory, and any declared "
+            "--root/SOFER_MCP_ROOT path, naming the broken field, path and repair "
+            "command. A broken registration exits 1; an unregistered agent is "
+            "reported as not registered. Never writes a config file."
         ),
     )
     mcp_doctor_parser.add_argument(
         "--agent",
         choices=[*mcp_registration.AGENT_NAMES, "all"],
         default=None,
-        help="Report one agent's entry key instead of every registered agent.",
+        help="Report one agent's entry key and registration instead of every agent.",
+    )
+    mcp_doctor_parser.add_argument(
+        "--scope",
+        choices=["user", "project"],
+        default="user",
+        help="Config scope to validate: 'user' (home directory) or 'project' (current directory).",
+    )
+    mcp_doctor_parser.add_argument(
+        "--user-config",
+        help=(
+            "Explicit user-scope config FILE for the selected agent; wins over the "
+            "adapter's env override and the home default. Rejected with --agent all."
+        ),
     )
     mcp_doctor_parser.add_argument(
         "--json",

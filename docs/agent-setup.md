@@ -195,3 +195,15 @@ sofer mcp doctor --agent opencode --json
 per-agent entry key and the value `mcp add` writes, and uses
 `[tool.sofer] mcp_connect_timeout_seconds` as the budget. Exceeding the budget
 never changes the exit code: a slow machine is not a broken registration.
+
+It also validates the registered entry read-only for each selected agent: the
+config exists and parses; the `sofer` entry is present (both opencode layouts
+`mcp.sofer` and `mcp.servers.sofer` are accepted); the configured command
+resolves; `cwd` exists and is a directory; and any declared `--root` /
+`SOFER_MCP_ROOT` path exists. `--scope user|project` and `--user-config PATH`
+select the config location (the latter is rejected with `--agent all`). A
+broken registration names the agent, config path, broken field, path and
+`sofer mcp add --agent <agent> --cwd <existing-dir>` repair command, and exits
+`1`; a missing config or missing entry is reported as `not_registered`. The
+command never writes a config file, and a host may refuse a stale `cwd` with
+`NotFound: FileSystem.access (<configured-cwd>)` before `sofer-mcp` starts.

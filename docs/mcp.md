@@ -243,6 +243,23 @@ response echoes the supplied values in `dialect` (`null` when neither is
 supplied). `.tsv` stays tab-delimited; the explicit delimiter applies to
 `.csv`.
 
+## Registration health
+
+`sofer mcp doctor` validates the registered `sofer` entry read-only in addition
+to measuring the cold start: config existence/readability, entry presence
+(including opencode's `mcp.servers.sofer` layout), command resolution, `cwd`
+existence and directory status, and any declared `--root` / `SOFER_MCP_ROOT`
+path. A broken registration names the agent, config path, broken field, path
+and the `sofer mcp add --agent <agent> --cwd <existing-dir>` repair command,
+and exits `1`; an unregistered agent is distinguished as `not_registered`.
+Never edit the host config by hand while the host is running.
+
+A host that validates `cwd` before spawning the server reports a stale entry as
+`NotFound: FileSystem.access (<configured-cwd>)` (OpenCode) rather than
+`sofer-mcp`'s own refusal. Run `sofer mcp doctor --agent opencode` to locate
+the broken field and re-register it; see
+[Troubleshooting](troubleshooting.md#stale-registered-cwd).
+
 ## Compatibility
 
 These changes are pre-1.0 (v0.4) and are kept here because they still matter to

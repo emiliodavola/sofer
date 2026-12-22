@@ -319,8 +319,13 @@ class TestHumanReport:
 class TestCommandHandler:
     """The handler's exit code, its budget source, and its stream discipline (D1)."""
 
+    @pytest.fixture(autouse=True)
+    def _isolate_registrations(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Never read the developer machine's real agent configs in handler tests."""
+        monkeypatch.setattr(mcp_doctor, "check_registrations", lambda *a, **k: ())
+
     def _args(self, **overrides: Any) -> argparse.Namespace:
-        base: dict[str, Any] = {"agent": None, "json": False}
+        base: dict[str, Any] = {"agent": None, "json": False, "scope": "user", "user_config": None}
         base.update(overrides)
         return argparse.Namespace(**base)
 
@@ -417,8 +422,17 @@ class TestRealLaunch:
     the only thing ever exercised (issue #322: measure the *real* launch)."""
 
     def test_the_real_launch_is_measured_and_reported_as_json(self, tmp_path: Path) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
         result = run_cli(
-            ["mcp", "doctor", "--json"],
+            [
+                "mcp",
+                "doctor",
+                "--agent",
+                "opencode",
+                "--user-config",
+                str(config_path),
+                "--json",
+            ],
             cwd=tmp_path,
             timeout=PROCESS_TIMEOUT_SECONDS * 4,
         )
@@ -426,6 +440,7 @@ class TestRealLaunch:
         payload = json.loads(result.stdout)
         assert payload["ok"] is True
         assert payload["measured_ms"] > 0
+        assert payload["registrations"][0]["status"] == "ok"
 
 
 class TestRegistrationChecks:
@@ -708,3 +723,117 @@ class TestRegistrationReport:
         human = mcp_doctor.render_human(_report(("opencode",), registrations=(check,)))
         assert "OK" in human
         assert check.config_path in human
+
+
+class TestRegistrationHandler:
+    """The doctor handler combines the measurement with registration checks."""
+
+    @pytest.fixture(autouse=True)
+    def _ok_measurement(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(mcp_doctor, "measure", lambda *a, **k: _ok_measurement())
+
+    def _args(self, **overrides: Any) -> argparse.Namespace:
+        base: dict[str, Any] = {
+            "agent": "opencode",
+            "json": False,
+            "scope": "user",
+            "user_config": None,
+        }
+        base.update(overrides)
+        return argparse.Namespace(**base)
+
+    def test_broken_registration_exits_one_and_names_the_repair(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        config_path = _write_json_config(
+            tmp_path / "opencode.json",
+            _opencode_entry(str(tmp_path / "moved-dir")),
+        )
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path), json=True))
+        assert code == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is False
+        assert payload["registrations"][0]["status"] == "broken"
+        finding = payload["registrations"][0]["findings"][0]
+        assert finding["code"] == "cwd_not_found"
+        assert "sofer mcp add --agent opencode --cwd <existing-dir>" in finding["remedy"]
+
+    def test_valid_registration_exits_zero_and_reports_healthy(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path), json=True))
+        assert code == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is True
+        assert payload["registrations"][0]["status"] == "ok"
+        assert payload["measured_ms"] > 0
+
+    def test_missing_registration_is_distinguished_without_exit_one(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        config_path = tmp_path / "missing.json"
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path), json=True))
+        assert code == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["registrations"][0]["status"] == "not_registered"
+        assert payload["registrations"][0]["findings"][0]["code"] == "config_missing"
+
+    def test_measurement_failure_still_exits_one(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
+        monkeypatch.setattr(
+            mcp_doctor,
+            "measure",
+            lambda *a, **k: mcp_doctor.Measurement(
+                entry_point="sofer-mcp", elapsed_ms=0, ok=False, error="boom"
+            ),
+        )
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path)))
+        assert code == 1
+
+    def test_user_config_is_rejected_with_agent_all(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code = cli._cmd_mcp_doctor(
+            self._args(agent="all", user_config=str(tmp_path / "opencode.json"))
+        )
+        assert code == 1
+        assert "--user-config" in capsys.readouterr().err
+
+    def test_default_agent_checks_every_registered_agent(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        seen: list[Any] = []
+
+        def _capture(agents: Any, **kwargs: Any) -> tuple[Any, ...]:
+            seen.append((list(agents), kwargs))
+            return tuple(
+                mcp_doctor.RegistrationCheck(
+                    agent=agent,
+                    scope="user",
+                    config_path=f"<{agent}>",
+                    entry_path=None,
+                    status="ok",
+                    findings=(),
+                )
+                for agent in agents
+            )
+
+        monkeypatch.setattr(mcp_doctor, "check_registrations", _capture)
+        assert cli._cmd_mcp_doctor(self._args(agent=None, json=True)) == 0
+        assert seen[0][0] == list(mcp_registration.AGENT_NAMES)
+        payload = json.loads(capsys.readouterr().out)
+        assert len(payload["registrations"]) == len(mcp_registration.AGENT_NAMES)
+
+
+class TestDoctorRegistrationCli:
+    """CLI help and subprocess surface for the registration check."""
+
+    def test_doctor_help_lists_registration_flags(self, tmp_path: Path) -> None:
+        result = run_cli(["mcp", "doctor", "--help"], cwd=tmp_path)
+        assert result.returncode == 0
+        assert "--scope" in result.stdout
+        assert "--user-config" in result.stdout
+        assert "registration" in result.stdout.lower()

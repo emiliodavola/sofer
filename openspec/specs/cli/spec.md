@@ -332,12 +332,14 @@ SHALL fall back to a non-empty derived value.
 > with the YAML preservation and single-scope sentences.
 > Extended by change `2026-10-16-feat-mcp-doctor` (issue #322) — `doctor` added to the child list, with
 > its `--agent` / `--json` surface.
+> Extended by ODD work unit `fix/432-mcp-doctor-registration` (issue #432) — `doctor` gains
+> `--scope` / `--user-config` to select and validate the registered config.
 
-`sofer` MUST expose `mcp` with `add`/`remove`/`doctor`. `add` MUST accept `--agent <opencode|codex|gemini|pi|hermes|all> [--scope user|project] [--cwd PATH] [--user-config PATH] [--dry-run]`; `remove` MUST accept `--agent <opencode|codex|gemini|pi|hermes|all> [--scope user|project] [--user-config PATH] [--dry-run]`; `doctor` MUST accept `--agent <opencode|codex|gemini|pi|hermes|all>` and `--json`. Help for `sofer --help` and `sofer mcp*` MUST list these.
+`sofer` MUST expose `mcp` with `add`/`remove`/`doctor`. `add` MUST accept `--agent <opencode|codex|gemini|pi|hermes|all> [--scope user|project] [--cwd PATH] [--user-config PATH] [--dry-run]`; `remove` MUST accept `--agent <opencode|codex|gemini|pi|hermes|all> [--scope user|project] [--user-config PATH] [--dry-run]`; `doctor` MUST accept `--agent <opencode|codex|gemini|pi|hermes|all> [--scope user|project] [--user-config PATH]` and `--json`. Help for `sofer --help` and `sofer mcp*` MUST list these.
 
-`add` and `remove` MUST also accept `--user-config PATH`: the explicit user-scope config **file**,
+`add`, `remove` and `doctor` MUST also accept `--user-config PATH`: the explicit user-scope config **file**,
 which wins over the adapter's env override and the home default, and which MUST be rejected with
-`--agent all` because one path cannot name four different agent config files.
+`--agent all` because one path cannot name five different agent config files.
 
 The `sofer mcp add` help text SHALL additionally document env-forwarding behavior: codex, gemini, pi and hermes receive env forwarding with names only (gemini as `$KEY` references, pi and hermes as `${KEY}` references), and opencode entries carry no environment, so a warning is emitted when `HF_TOKEN`/`SOFER_MCP_APPROVAL_PHRASE` are set and `--agent opencode` (or `all`) is chosen. The help text SHALL also document that a YAML config edit preserves the rest of the document while a TOML edit may strip comments, and that `hermes` reads a single user-scope config, so `--scope project` resolves to that same file and the substitution is named on stderr.
 
@@ -601,15 +603,28 @@ key and the value `sofer mcp add` would write there, taking both from the regist
 adapter table and timeout mapping so the two surfaces cannot disagree. It SHALL compare the measurement
 against `[tool.sofer] mcp_connect_timeout_seconds` — never a literal (AGENTS.md rule 1).
 
-The command SHALL be informational: a measurement above the budget SHALL NOT change the exit code — the
+The command SHALL be informational for timing: a measurement above the budget SHALL NOT change the exit code — the
 same contract as the timeout and env-drop notes (MCP-REG-03, MCP-REG-05). Only a launch that could not
-be measured at all SHALL exit 1. The command SHALL read no agent config file and write none. An agent
+be measured at all SHALL exit 1. An agent
 whose entry schema accepts no timeout key SHALL be named by the same `dropped_timeout_note` the
 registration path emits, never given an invented value. The row SHALL carry the adapter's own unit, so a
 host expressing the deadline in milliseconds cannot be read as seconds.
 
+The command SHALL also validate each selected agent's registered `sofer` entry read-only, reusing the
+registration module's config path resolution and config reader: the config file exists and parses; the
+`sofer` entry is present (opencode's `mcp.sofer` and `mcp.servers.sofer` layouts are both accepted); the
+configured command resolves; `cwd` exists and is a directory; and any declared `--root` /
+`SOFER_MCP_ROOT` path exists and is a directory. Each finding SHALL report the agent, config path,
+broken field, resolved path and the `sofer mcp add --agent <agent> --cwd <existing-dir>` repair
+command. A broken registration SHALL exit `1`; an unregistered agent (missing config or missing entry)
+SHALL be distinguished as `not_registered` and SHALL NOT by itself change the exit code. The command
+SHALL never write an agent config file.
+
 `--json` SHALL emit the CLI-R10 stable-key object (`ok`, `exit_code`, `message`) extended with this
-command's own keys, and SHALL never emit a Python `repr`.
+command's own keys, including a `registrations` array with stable keys (`agent`, `scope`,
+`config_path`, `status`, `ok`, `entry_path`, `findings` where each finding carries `code`, `field`,
+`path`, `message`, `remedy`), and SHALL never emit a Python `repr`. Human-readable output SHALL carry
+the same findings.
 
 #### Scenario: The cold start is measured through the real stdio handshake — issue #322
 
@@ -636,7 +651,7 @@ command's own keys, and SHALL never emit a Python `repr`.
 - AND an agent whose schema accepts no key SHALL carry the MCP-REG-05 note and no value
 - AND a host expressing the deadline in milliseconds SHALL report that unit
 
-**Evidence:** `test: tests/test_mcp_doctor.py::TestAgentRows::test_the_row_value_matches_what_mcp_add_would_write`, `test: tests/test_mcp_doctor.py::TestAgentRows::test_opencode_carries_the_note_instead_of_a_value`, `test: tests/test_mcp_doctor.py::TestAgentRows::test_gemini_reports_milliseconds_not_seconds`
+**Evidence:** `test: tests/test_mcp_doctor.py::TestAgentRows::test_the_row_value_matches_what_mcp_add_would_write`, `test: tests/test_mcp_doctor.py::TestAgentRows::test_opencode_reports_its_scalar_connect_budget`, `test: tests/test_mcp_doctor.py::TestAgentRows::test_gemini_reports_milliseconds_not_seconds`
 
 #### Scenario: Exceeding the budget is reported, not failed — issue #322
 
@@ -677,10 +692,58 @@ command's own keys, and SHALL never emit a Python `repr`.
 
 - GIVEN `sofer mcp doctor --help`
 - WHEN rendered
-- THEN `--agent` and `--json` SHALL be listed
-- AND the description SHALL name the `initialize` round trip
+- THEN `--agent`, `--scope`, `--user-config` and `--json` SHALL be listed
+- AND the description SHALL name the `initialize` round trip and registration validation
 
-**Evidence:** `test: tests/test_mcp_doctor.py::TestCliSurface::test_doctor_help_lists_its_flags`, `test: tests/test_mcp_doctor.py::TestCliSurface::test_doctor_help_documents_what_is_measured`
+**Evidence:** `test: tests/test_mcp_doctor.py::TestCliSurface::test_doctor_help_lists_its_flags`, `test: tests/test_mcp_doctor.py::TestCliSurface::test_doctor_help_documents_what_is_measured`, `test: tests/test_mcp_doctor.py::TestDoctorRegistrationCli::test_doctor_help_lists_registration_flags`
+
+#### Scenario: A broken registration names the field, path and repair and exits 1 — issue #432
+
+- GIVEN an opencode config whose `sofer` entry points at a missing directory
+- WHEN `sofer mcp doctor --agent opencode` runs
+- THEN the report SHALL name the agent, config path, `cwd` field, resolved path and
+  `sofer mcp add --agent opencode --cwd <existing-dir>`
+- AND the exit code SHALL be 1
+
+**Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_nonexistent_cwd_names_field_and_resolved_path`, `test: tests/test_mcp_doctor.py::TestRegistrationHandler::test_broken_registration_exits_one_and_names_the_repair`, `test: tests/test_mcp_doctor.py::TestRegistrationReport::test_human_output_matches_the_json_findings`
+
+#### Scenario: A valid registration is reported OK and the config is not modified — issue #432
+
+- GIVEN a valid registered `sofer` entry
+- WHEN `sofer mcp doctor` validates it
+- THEN the status SHALL be `ok`
+- AND the config file SHALL be byte-identical with no `.bak` created
+- AND the cold-start information SHALL still be reported
+
+**Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_a_valid_entry_is_ok_and_writes_nothing`, `test: tests/test_mcp_doctor.py::TestRegistrationHandler::test_valid_registration_exits_zero_and_reports_healthy`, `test: tests/test_mcp_doctor.py::TestRegistrationReport::test_valid_registration_reports_ok_in_human_output`
+
+#### Scenario: Missing config, malformed config, missing entry, missing command and bad cwd are distinguished — issue #432
+
+- GIVEN each failure mode (missing config, malformed config, missing entry, missing
+  command, unresolved command, missing cwd, non-directory cwd, and a declared root path)
+- WHEN the registration is checked
+- THEN each SHALL carry its own stable finding `code`
+- AND a missing config or missing entry SHALL be `not_registered`, while the others
+  SHALL be `broken`
+
+**Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_config_is_distinguished_from_a_broken_entry`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_malformed_config_is_unreadable`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_entry_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_command_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_unresolved_command_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_missing_cwd_is_distinguished`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_cwd_that_is_a_file_is_not_a_directory`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_declared_root_in_command_args_is_validated`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_declared_root_in_env_is_validated`
+
+#### Scenario: Both opencode layouts and every agent config format are handled — issue #432
+
+- GIVEN an opencode config using `mcp.servers.sofer`, or any supported agent's format
+- WHEN the registration is checked
+- THEN the entry SHALL be found and validated in that layout
+
+**Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_opencode_v2_nested_layout_is_accepted`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_each_agent_format_and_location_validates`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_project_scope_resolves_from_cwd`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_user_config_wins_for_the_selected_agent`
+
+#### Scenario: Registration JSON carries stable keys — issue #432
+
+- GIVEN `sofer mcp doctor --json`
+- WHEN its stdout is parsed
+- THEN the payload SHALL carry `registrations` with stable keys and findings
+- AND no Python `repr` SHALL appear
+
+**Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationReport::test_payload_carries_stable_registration_keys`, `test: tests/test_mcp_doctor.py::TestRegistrationHandler::test_valid_registration_exits_zero_and_reports_healthy`
 
 ### Requirement: The metadata step has a CLI surface (CLI-R16)
 

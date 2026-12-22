@@ -87,9 +87,11 @@ The same install ships the `sofer-mcp` server. Register it with a supported agen
 
 ```bash
 sofer mcp add --agent <agent>
+sofer mcp doctor --agent <agent>   # check the registration and measure the cold start
 ```
 
-The command writes the host's MCP configuration; `--scope` and `--cwd` control where. See
+The command writes the host's MCP configuration; `--scope` and `--cwd` control where.
+`mcp doctor` validates the registered entry read-only and measures the launch. See
 [agent setup](docs/agent-setup.md) for registration and [MCP server](docs/mcp.md) for the tool
 surface.
 
