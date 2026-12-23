@@ -767,8 +767,9 @@ def _cmd_mcp_add(args: argparse.Namespace) -> int:
            (a single-scope agent under ``--scope project`` prints the
            substitution to stderr here, before the read/merge/dry-run branch) →
            ``read_config`` (unreadable/malformed → print to stderr, return 1,
-           no backup/write) → ``build_entry`` (optional fixed cwd, env forwarding per
-           agent, host timeout keys per agent) → ``merge`` (normalize Codex
+           no backup/write) → ``build_entry`` (optional fixed cwd, opencode's
+           fixed ``protocol="legacy"``, env forwarding per agent, host timeout
+           keys per agent) → ``merge`` (normalize Codex
            command string/array, preserve other servers, no write when
            unchanged) → ``--dry-run`` guard (no mutation) → ``backup`` (single
            ``.bak`` copy2 overwrite) → ``atomic_write`` (tmp in same dir +
@@ -1179,8 +1180,10 @@ def _cmd_mcp_doctor(args: argparse.Namespace) -> int:
            with ``--agent all`` (one file cannot name every agent's config).
         2. Validate each registered entry read-only through
            ``mcp_doctor.check_registrations`` — config existence/readability,
-           entry presence (both opencode layouts), command resolution, ``cwd``
-           and any declared ``--root``/``SOFER_MCP_ROOT`` path (issue #432).
+           entry presence (both opencode layouts), command resolution, the
+           required ``protocol`` value for adapters that declare one (opencode
+           requires ``legacy``; issue #436), ``cwd`` and any declared
+           ``--root``/``SOFER_MCP_ROOT`` path (issue #432).
         3. Resolve the entry point: the ``sofer-mcp`` console script when it is on
            ``PATH``, else the module entry point (issue #322).
         4. Measure the stdio ``initialize`` round trip, using the configured
@@ -2077,7 +2080,10 @@ def _build_parser() -> argparse.ArgumentParser:
             "and a tree outside the home is accepted with a warning naming it). "
             "``--user-config`` states the user-scope "
             "config file explicitly - it wins over the adapter's env override and "
-            "the home default, and it is rejected with ``--agent all``. A YAML "
+            "the home default, and it is rejected with ``--agent all``. "
+            'The opencode entry carries ``protocol: "legacy"`` so the host skips '
+            "its 2026-07-28 server/discover probe and uses the initialize handshake. "
+            "A YAML "
             "config edit preserves the rest of the document (comments, key order, "
             "unrelated keys); a TOML edit may strip comments. "
             "Env: codex, gemini, pi and hermes receive env forwarding (names only, "
@@ -2220,7 +2226,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "machine is not a broken registration. It also validates the "
             "registered ``sofer`` entry read-only: config existence/validity, "
             "entry presence (including opencode's mcp.servers.sofer layout), "
-            "command resolution, cwd existence/directory, and any declared "
+            "command resolution, the required protocol value (opencode requires "
+            "legacy), cwd existence/directory, and any declared "
             "--root/SOFER_MCP_ROOT path, naming the broken field, path and repair "
             "command. A broken registration exits 1; an unregistered agent is "
             "reported as not registered. Never writes a config file."

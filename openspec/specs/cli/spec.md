@@ -613,7 +613,9 @@ host expressing the deadline in milliseconds cannot be read as seconds.
 The command SHALL also validate each selected agent's registered `sofer` entry read-only, reusing the
 registration module's config path resolution and config reader: the config file exists and parses; the
 `sofer` entry is present (opencode's `mcp.sofer` and `mcp.servers.sofer` layouts are both accepted); the
-configured command resolves; an explicit `cwd`, when present, exists and is a directory (an absent `cwd`
+configured command resolves; an adapter-declared required `protocol` value is present (opencode requires
+`"legacy"`; a missing key is `protocol_missing` and another value is `protocol_invalid`, both broken — issue
+#436); an explicit `cwd`, when present, exists and is a directory (an absent `cwd`
 is the valid dynamic session-cwd default); and any declared `--root` /
 `SOFER_MCP_ROOT` path exists and is a directory. Each finding SHALL report the agent, config path,
 broken field, resolved path and the `sofer mcp add --agent <agent>` repair
@@ -736,6 +738,16 @@ the same findings.
 - THEN the entry SHALL be found and validated in that layout
 
 **Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_opencode_v2_nested_layout_is_accepted`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_each_agent_format_and_location_validates`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_project_scope_resolves_from_cwd`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_user_config_wins_for_the_selected_agent`
+
+#### Scenario: An OpenCode entry missing or not using legacy protocol is broken — issue #436
+
+- GIVEN an opencode config whose `sofer` entry omits `protocol` or sets it to `auto` / `2026-07-28`
+- WHEN `sofer mcp doctor --agent opencode` validates it
+- THEN the registration SHALL be `broken` with finding `protocol_missing` or `protocol_invalid`
+  on field `protocol`, naming `legacy` and the `sofer mcp add --agent opencode` repair command
+- AND the command SHALL exit `1`
+
+**Evidence:** `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_opencode_missing_protocol_is_broken`, `test: tests/test_mcp_doctor.py::TestRegistrationChecks::test_opencode_non_legacy_protocol_is_broken`, `test: tests/test_mcp_doctor.py::TestRegistrationHandler::test_missing_opencode_protocol_exits_one_and_names_protocol`
 
 #### Scenario: Registration JSON carries stable keys — issue #432
 

@@ -12,7 +12,7 @@ Register `sofer-mcp` in opencode/codex/gemini/pi/hermes agent configs via the `s
 
 | Agent | File | Entry |
 |-------|------|-------|
-| opencode | `opencode.json` | `mcp.sofer={type:"local",command:["sofer-mcp"]}` (plus `cwd` only with explicit `--cwd`) |
+| opencode | `opencode.json` | `mcp.sofer={type:"local",command:["sofer-mcp"],protocol:"legacy"}` (plus `cwd` only with explicit `--cwd`) |
 | codex | `config.toml` | `[mcp_servers.sofer] command,env_vars=[HF_TOKEN,...]` (env NAMES only; `cwd` only with explicit `--cwd`) |
 | gemini | `settings.json` | `mcpServers.sofer={command:"sofer-mcp",env:{HF_TOKEN:"$HF_TOKEN",...}}` (`cwd` only with explicit `--cwd`) |
 | pi | `mcp.json` | `mcpServers.sofer={command:"sofer-mcp",env:{HF_TOKEN:"${HF_TOKEN}",...}}` (`cwd` only with explicit `--cwd`) |
@@ -284,7 +284,7 @@ alternative. The warning MUST be informational, not a gate: it MUST NOT change
 the exit code, MUST NOT alter stdout registration output, and MUST NOT hard-fail
 the command or `--agent all`.
 
-The generated opencode entry MUST remain `{type:"local",command:["sofer-mcp"]}` (plus `cwd` only with explicit `--cwd`) plus the host timeout keys MCP-REG-05 declares for it - never any other key. No env name or value
+The generated opencode entry MUST remain `{type:"local",command:["sofer-mcp"],protocol:"legacy"}` (plus `cwd` only with explicit `--cwd`) plus the host timeout keys MCP-REG-05 declares for it - never any other key. No env name or value
 (`HF_TOKEN`, `SOFER_MCP_APPROVAL_PHRASE`) SHALL ever be written into
 `opencode.json`, and no other format change that would start persisting secret
 values is permitted. `--agent all` SHALL expand to exactly the four registered
@@ -292,6 +292,14 @@ agents `opencode`, `codex`, `gemini`, `pi`; the warning fires for the opencode
 member only, while codex/gemini/pi members continue to persist names only
 (`env_vars` allow-list of keys present / `env` `$KEY` references / `env` `${KEY}`
 references) and MUST NOT emit the warning.
+
+The opencode entry SHALL carry `protocol: "legacy"` (issue #436): OpenCode's default
+`protocol: auto` probes `server/discover` with the 2026-07-28 envelope, the MCP Python SDK
+latches the connection to that era from the first frame, and the `initialize` fallback is
+refused with `-32022 connection is serving the 2026-07-28 protocol`. `legacy` skips the
+probe and uses the `initialize` handshake sofer supports; `"2026-07-28"` is not viable
+because sofer rejects OpenCode's probe with `-32602`. Re-running `sofer mcp add --agent
+opencode` SHALL rewrite an older entry that lacks the key.
 
 The opencode entry SHALL be written in the **V1 position** — the server name directly under `mcp`
 (`mcp.sofer`), where the stable schema (`ConfigMCP.Local`) and the stable docs read it — and SHALL NOT
@@ -323,7 +331,7 @@ before the preview branch), so a preview surfaces the drop instead of hiding it.
 - THEN stderr SHALL carry a warning naming both variables (names only, never values)
 - AND the warning SHALL state the opencode entry carries no env and point at the README alternative
 - AND the exit code SHALL remain `0` and stdout registration output SHALL be unchanged
-- AND the written `opencode.json` `mcp.sofer` entry SHALL be `{type:"local",command:["sofer-mcp"]}` (plus `cwd` only with explicit `--cwd`) plus the host timeout keys of MCP-REG-05, with no env key
+- AND the written `opencode.json` `mcp.sofer` entry SHALL be `{type:"local",command:["sofer-mcp"],protocol:"legacy"}` (plus `cwd` only with explicit `--cwd`) plus the host timeout keys of MCP-REG-05, with no env key
 
 #### Scenario: Warning is previewed in dry-run
 
@@ -357,13 +365,23 @@ before the preview branch), so a preview surfaces the drop instead of hiding it.
 
 - GIVEN a project-scope `add --agent opencode` where no `sofer` entry exists yet
 - WHEN the write completes
-- THEN `opencode.json` SHALL carry `mcp.sofer` = `{type:"local",command:["sofer-mcp"]}` (plus `cwd` only with explicit `--cwd`) plus the
+- THEN `opencode.json` SHALL carry `mcp.sofer` = `{type:"local",command:["sofer-mcp"],protocol:"legacy"}` (plus `cwd` only with explicit `--cwd`) plus the
   timeout keys MCP-REG-05 declares for opencode
 - AND no `mcp.servers` key SHALL be created
 - AND the entry SHALL remain readable by a v2 opencode, whose normalization migrates exactly this flat
   form into `mcp.servers`
 
 **Evidence:** `test: tests/test_mcp_registration.py::TestMerge::test_opencode_entry_lands_in_the_position_both_generations_read`
+
+#### Scenario: OpenCode entry pins the legacy protocol — issue #436
+
+- GIVEN `sofer mcp add --agent opencode` writes the entry, including over a legacy entry without `protocol`
+- WHEN the config is inspected
+- THEN the opencode entry SHALL carry `protocol: "legacy"`
+- AND an older entry lacking the key SHALL be rewritten with a `.bak` backup
+- AND no other agent's entry SHALL gain a `protocol` key
+
+**Evidence:** `test: tests/test_mcp_registration.py::TestBuildEntry::test_opencode_entry_shape`, `test: tests/test_mcp_registration.py::TestBuildEntry::test_only_opencode_carries_a_protocol_override`, `test: tests/test_mcp_registration.py::TestMerge::test_opencode_missing_protocol_is_rewritten_to_legacy`
 
 ---
 

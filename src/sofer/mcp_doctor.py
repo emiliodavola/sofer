@@ -28,10 +28,12 @@ Three contracts this module keeps deliberately:
   with what ``mcp add`` writes.
 
 It also performs a read-only registration check (issue #432): for each selected
-agent it validates the config file, entry presence, command resolution, an
-explicit ``cwd`` when present (absence is the valid dynamic default), and any
-declared ``--root``/``SOFER_MCP_ROOT`` path, reporting findings with the agent,
-config path, field, path and repair command in both human and JSON output.
+agent it validates the config file, entry presence, command resolution, the
+adapter's required ``protocol`` value when it declares one (opencode requires
+``"legacy"``; issue #436), an explicit ``cwd`` when present (absence is the
+valid dynamic default), and any declared ``--root``/``SOFER_MCP_ROOT`` path,
+reporting findings with the agent, config path, field, path and repair command
+in both human and JSON output.
 """
 
 from __future__ import annotations
@@ -127,11 +129,11 @@ class RegistrationFinding:
     Attributes:
         code: Stable machine key (``config_missing``, ``config_unreadable``,
             ``entry_missing``, ``entry_invalid``, ``command_missing``,
-            ``command_not_found``, ``cwd_missing``, ``cwd_not_found``,
-            ``cwd_not_directory``, ``root_missing``, ``root_not_found`` or
-            ``root_not_directory``).
+            ``command_not_found``, ``protocol_missing``, ``protocol_invalid``,
+            ``cwd_missing``, ``cwd_not_found``, ``cwd_not_directory``,
+            ``root_missing``, ``root_not_found`` or ``root_not_directory``).
         field: Broken entry field (``config``, ``cwd``, ``command``,
-            ``command.--root``, ``env.SOFER_MCP_ROOT``, ...).
+            ``protocol``, ``command.--root``, ``env.SOFER_MCP_ROOT``, ...).
         path: Resolved/configured path the finding concerns, when there is one.
         message: Human-readable explanation naming the path and the problem.
         remedy: Exact repair command, or the manual edit hint.
@@ -350,12 +352,13 @@ def check_registration(
     """Validate one agent's registered ``sofer`` entry without writing anything.
 
     Checks the config exists and parses, the ``sofer`` entry is present (both
-    opencode layouts are accepted), the configured command resolves, an explicit
-    ``cwd`` (when present) is an existing directory — absence means the host
-    launches in its session cwd — and every declared ``--root`` /
-    ``SOFER_MCP_ROOT`` path is an existing directory. A missing config or
-    missing entry is reported as ``not_registered``; an entry that is present
-    but unusable is ``broken``.
+    opencode layouts are accepted), the configured command resolves, the
+    adapter's required ``protocol`` value is present (opencode: ``"legacy"``,
+    issue #436), an explicit ``cwd`` (when present) is an existing directory —
+    absence means the host launches in its session cwd — and every declared
+    ``--root`` / ``SOFER_MCP_ROOT`` path is an existing directory. A missing
+    config or missing entry is reported as ``not_registered``; an entry that is
+    present but unusable is ``broken``.
 
     Args:
         agent: Registry agent name.
@@ -410,6 +413,7 @@ def check_registration(
     entry: Mapping[str, object] = value
     findings: list[RegistrationFinding] = []
     findings.extend(_command_findings(entry, which, remedy))
+    findings.extend(_protocol_findings(agent, entry, remedy))
     findings.extend(_cwd_findings(entry, remedy))
     findings.extend(_root_findings(entry, remedy))
     return _check(agent, scope, config_text, entry_field, tuple(findings))
@@ -500,6 +504,52 @@ def _command_findings(
             remedy=remedy,
         )
     ]
+
+
+def _protocol_findings(
+    agent: str,
+    entry: Mapping[str, object],
+    remedy: str,
+) -> list[RegistrationFinding]:
+    """Check the adapter's required ``protocol`` entry value (issue #436).
+
+    Only adapters that declare a ``protocol`` value need one (opencode requires
+    ``"legacy"``). A missing key or any other value keeps the host on its
+    default probe-then-fallback sequence, which the MCP SDK latches to the
+    2026-07-28 era and refuses the ``initialize`` handshake.
+    """
+    spec = mcp_registration.ADAPTERS.get(agent)
+    required = spec["protocol"] if spec is not None else None
+    if required is None:
+        return []
+    value = entry.get("protocol")
+    if value is None:
+        return [
+            RegistrationFinding(
+                code="protocol_missing",
+                field="protocol",
+                path=None,
+                message=(
+                    f"protocol is missing from the entry; set it to {required!r} so the "
+                    "host skips the server/discover probe and uses the initialize handshake"
+                ),
+                remedy=remedy,
+            )
+        ]
+    if value != required:
+        return [
+            RegistrationFinding(
+                code="protocol_invalid",
+                field="protocol",
+                path=None,
+                message=(
+                    f"protocol is {value!r}; set it to {required!r} so the host skips "
+                    "the server/discover probe and uses the initialize handshake"
+                ),
+                remedy=remedy,
+            )
+        ]
+    return []
 
 
 def _resolve_declared_path(value: str) -> Path:

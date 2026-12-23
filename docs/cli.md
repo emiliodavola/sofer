@@ -211,9 +211,10 @@ sofer mcp doctor --agent opencode --scope project --user-config ./opencode.json
 | `--json` | `doctor` | Emit the stable machine-readable status object. |
 
 `doctor` also validates the registered entry read-only (config, entry presence,
-command, explicit `cwd` when present, declared `--root`/`SOFER_MCP_ROOT`). A
-broken registration exits `1`; a slow cold start still exits `0`; an unregistered
-agent is reported as `not_registered`. See
+command, the required `protocol` value — opencode requires `legacy` — explicit
+`cwd` when present, declared `--root`/`SOFER_MCP_ROOT`). A broken registration
+exits `1`; a slow cold start still exits `0`; an unregistered agent is reported
+as `not_registered`. See
 [Troubleshooting](troubleshooting.md#stale-registered-cwd).
 
 See [Agent setup](agent-setup.md) for the per-agent locations, shapes, and
