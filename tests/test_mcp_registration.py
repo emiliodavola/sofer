@@ -122,6 +122,12 @@ class TestBuildEntry:
         assert entry["command"] == ["sofer-mcp"]
         assert "cwd" in entry
 
+    @pytest.mark.parametrize("agent", list(mcp_registration.AGENT_NAMES))
+    def test_build_entry_omits_cwd_when_none(self, agent):
+        """Default registration is dynamic: the host launches in the session cwd."""
+        entry = mcp_registration.build_entry(agent, None, {})
+        assert "cwd" not in entry
+
     def test_cwd_custom_absolute(self, tmp_path, monkeypatch):
         # Use project scope with custom cwd; entry must store resolved absolute
         monkeypatch.chdir(tmp_path)
@@ -836,6 +842,49 @@ class TestCwdContainment:
         assert rc == 1
         assert not (tmp_path / "opencode.json").exists()
         assert not (tmp_path / "opencode.json.bak").exists()
+
+    def test_cmd_add_default_is_dynamic_without_cwd(self, tmp_path, monkeypatch):
+        """No --cwd: the entry omits cwd so the host uses the session folder."""
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        monkeypatch.chdir(proj)
+        monkeypatch.setattr(mcp_registration, "probe_native", lambda *a, **kw: False)
+        rc = cli._cmd_mcp_add(Namespace(agent="opencode", scope="project", cwd=None, dry_run=False))
+        assert rc == 0
+        data = json.loads((proj / "opencode.json").read_text(encoding="utf-8"))
+        assert data["mcp"]["sofer"] == {
+            "type": "local",
+            "command": ["sofer-mcp"],
+            "timeout": config.MCP_CONNECT_TIMEOUT_SECONDS * 1000,
+        }
+
+    def test_cmd_add_default_removes_legacy_static_cwd(self, tmp_path, monkeypatch):
+        """Re-running add with no --cwd migrates a stale fixed cwd to dynamic."""
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        monkeypatch.chdir(proj)
+        monkeypatch.setattr(mcp_registration, "probe_native", lambda *a, **kw: False)
+        config_path = proj / "opencode.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "mcp": {
+                        "sofer": {
+                            "type": "local",
+                            "command": ["sofer-mcp"],
+                            "cwd": str(tmp_path / "moved-away"),
+                            "timeout": config.MCP_CONNECT_TIMEOUT_SECONDS * 1000,
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        rc = cli._cmd_mcp_add(Namespace(agent="opencode", scope="project", cwd=None, dry_run=False))
+        assert rc == 0
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+        assert "cwd" not in data["mcp"]["sofer"]
+        assert data["mcp"]["sofer"]["type"] == "local"
 
 
 # ── env forwarding ────────────────────────────────────────────────────

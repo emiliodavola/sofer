@@ -30,10 +30,13 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
+import tomli_w
+import yaml
 from conftest import PROCESS_TIMEOUT_SECONDS, run_cli
 
 from sofer import cli, config, mcp_doctor, mcp_registration
@@ -59,14 +62,60 @@ def _ok_measurement(elapsed_ms: int = 1800) -> mcp_doctor.Measurement:
     )
 
 
-def _report(agents: tuple[str, ...], elapsed_ms: int = 1800) -> mcp_doctor.Report:
+def _report(
+    agents: tuple[str, ...],
+    elapsed_ms: int = 1800,
+    registrations: tuple[mcp_doctor.RegistrationCheck, ...] = (),
+) -> mcp_doctor.Report:
     """A report over *agents* from a successful measurement."""
     return mcp_doctor.build_report(
         agents,
         measurement=_ok_measurement(elapsed_ms),
         timeouts=_timeouts(),
         budget_seconds=config.MCP_CONNECT_TIMEOUT_SECONDS,
+        registrations=registrations,
     )
+
+
+def _opencode_entry(
+    cwd: str,
+    command: Any = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A valid opencode ``mcp.sofer`` entry, with optional overrides."""
+    entry: dict[str, Any] = {
+        "type": "local",
+        "command": [sys.executable] if command is None else command,
+        "cwd": cwd,
+    }
+    if extra:
+        entry.update(extra)
+    return entry
+
+
+def _write_json_config(path: Path, entry: Any, nested: bool = False) -> Path:
+    """Write an opencode config with the given ``sofer`` entry."""
+    if nested:
+        doc: dict[str, Any] = {"mcp": {"servers": {"sofer": entry}}}
+    else:
+        doc = {"mcp": {"sofer": entry}}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+def _write_agent_config(agent: str, path: Path, entry: dict[str, Any]) -> Path:
+    """Write *entry* in the adapter's own format/key for *agent*."""
+    key = mcp_registration.ADAPTERS[agent]["key"]
+    fmt = mcp_registration.ADAPTERS[agent]["fmt"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if fmt == "json":
+        path.write_text(json.dumps({key: {"sofer": entry}}), encoding="utf-8")
+    elif fmt == "toml":
+        path.write_text(tomli_w.dumps({key: {"sofer": entry}}), encoding="utf-8")
+    else:
+        path.write_text(yaml.safe_dump({key: {"sofer": entry}}), encoding="utf-8")
+    return path
 
 
 class TestEntryPointResolution:
@@ -270,8 +319,13 @@ class TestHumanReport:
 class TestCommandHandler:
     """The handler's exit code, its budget source, and its stream discipline (D1)."""
 
+    @pytest.fixture(autouse=True)
+    def _isolate_registrations(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Never read the developer machine's real agent configs in handler tests."""
+        monkeypatch.setattr(mcp_doctor, "check_registrations", lambda *a, **k: ())
+
     def _args(self, **overrides: Any) -> argparse.Namespace:
-        base: dict[str, Any] = {"agent": None, "json": False}
+        base: dict[str, Any] = {"agent": None, "json": False, "scope": "user", "user_config": None}
         base.update(overrides)
         return argparse.Namespace(**base)
 
@@ -368,8 +422,17 @@ class TestRealLaunch:
     the only thing ever exercised (issue #322: measure the *real* launch)."""
 
     def test_the_real_launch_is_measured_and_reported_as_json(self, tmp_path: Path) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
         result = run_cli(
-            ["mcp", "doctor", "--json"],
+            [
+                "mcp",
+                "doctor",
+                "--agent",
+                "opencode",
+                "--user-config",
+                str(config_path),
+                "--json",
+            ],
             cwd=tmp_path,
             timeout=PROCESS_TIMEOUT_SECONDS * 4,
         )
@@ -377,3 +440,399 @@ class TestRealLaunch:
         payload = json.loads(result.stdout)
         assert payload["ok"] is True
         assert payload["measured_ms"] > 0
+        assert payload["registrations"][0]["status"] == "ok"
+
+
+class TestRegistrationChecks:
+    """Read-only validation of the registered ``sofer`` entry (issue #432)."""
+
+    def test_a_valid_entry_is_ok_and_writes_nothing(self, tmp_path: Path) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
+        before = config_path.read_bytes()
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "ok"
+        assert check.ok is True
+        assert check.broken is False
+        assert check.findings == ()
+        assert check.config_path == str(config_path)
+        assert check.entry_path == "mcp.sofer"
+        assert config_path.read_bytes() == before
+        assert not Path(str(config_path) + ".bak").exists()
+
+    def test_opencode_v2_nested_layout_is_accepted(self, tmp_path: Path) -> None:
+        config_path = _write_json_config(
+            tmp_path / "opencode.json", _opencode_entry(str(tmp_path)), nested=True
+        )
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "ok"
+        assert check.entry_path == "mcp.servers.sofer"
+
+    def test_opencode_v2_nested_layout_reports_a_broken_cwd(self, tmp_path: Path) -> None:
+        missing = tmp_path / "moved"
+        config_path = _write_json_config(
+            tmp_path / "opencode.json",
+            _opencode_entry(str(missing)),
+            nested=True,
+        )
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        assert check.entry_path == "mcp.servers.sofer"
+        assert check.findings[0].code == "cwd_not_found"
+
+    def test_missing_config_is_distinguished_from_a_broken_entry(self, tmp_path: Path) -> None:
+        config_path = tmp_path / "opencode.json"
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "not_registered"
+        finding = check.findings[0]
+        assert finding.code == "config_missing"
+        assert finding.field == "config"
+        assert str(config_path) in finding.message
+        assert "sofer mcp add --agent opencode" in finding.remedy
+
+    def test_malformed_config_is_unreadable(self, tmp_path: Path) -> None:
+        config_path = tmp_path / "opencode.json"
+        config_path.write_text("{ not json", encoding="utf-8")
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        finding = check.findings[0]
+        assert finding.code == "config_unreadable"
+        assert finding.field == "config"
+        assert str(config_path) in finding.message
+
+    def test_missing_entry_is_distinguished(self, tmp_path: Path) -> None:
+        config_path = tmp_path / "opencode.json"
+        config_path.write_text(json.dumps({"mcp": {"other": {"type": "local"}}}), encoding="utf-8")
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "not_registered"
+        finding = check.findings[0]
+        assert finding.code == "entry_missing"
+        assert finding.field == "mcp.sofer"
+        assert str(config_path) in finding.message
+
+    def test_non_mapping_entry_is_invalid(self, tmp_path: Path) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", "not-a-mapping")
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        assert check.findings[0].code == "entry_invalid"
+        assert check.findings[0].field == "mcp.sofer"
+
+    def test_missing_command_is_distinguished(self, tmp_path: Path) -> None:
+        entry = _opencode_entry(str(tmp_path))
+        entry.pop("command")
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        finding = check.findings[0]
+        assert finding.code == "command_missing"
+        assert finding.field == "command"
+
+    def test_unresolved_command_is_distinguished(self, tmp_path: Path) -> None:
+        entry = _opencode_entry(str(tmp_path), command=["no-such-sofer-binary-xyz"])
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path, which=lambda _name: None)
+        assert check.status == "broken"
+        finding = check.findings[0]
+        assert finding.code == "command_not_found"
+        assert finding.field == "command"
+        assert "no-such-sofer-binary-xyz" in finding.message
+        assert "no-such-sofer-binary-xyz" in (finding.path or "")
+
+    def test_missing_cwd_is_dynamic_and_valid(self, tmp_path: Path) -> None:
+        entry = _opencode_entry(str(tmp_path))
+        entry.pop("cwd")
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "ok"
+        assert check.ok is True
+        assert check.findings == ()
+
+    def test_nonexistent_cwd_names_field_and_resolved_path(self, tmp_path: Path) -> None:
+        missing = tmp_path / "moved-dir"
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(missing)))
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        finding = check.findings[0]
+        assert finding.code == "cwd_not_found"
+        assert finding.field == "cwd"
+        assert finding.path == str(missing.resolve())
+        assert "does not exist" in finding.message
+        assert "sofer mcp add --agent opencode" in finding.remedy
+
+    def test_cwd_that_is_a_file_is_not_a_directory(self, tmp_path: Path) -> None:
+        a_file = tmp_path / "not-a-dir.txt"
+        a_file.write_text("x", encoding="utf-8")
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(a_file)))
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        finding = check.findings[0]
+        assert finding.code == "cwd_not_directory"
+        assert finding.field == "cwd"
+        assert finding.path == str(a_file.resolve())
+        assert "not a directory" in finding.message
+
+    def test_declared_root_in_command_args_is_validated(self, tmp_path: Path) -> None:
+        missing = tmp_path / "missing-root"
+        entry = _opencode_entry(str(tmp_path), command=[sys.executable, "--root", str(missing)])
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        finding = next(f for f in check.findings if f.code == "root_not_found")
+        assert finding.field == "command.--root"
+        assert finding.path == str(missing.resolve())
+        assert "sofer mcp add --agent opencode" in finding.remedy
+
+    def test_declared_root_in_env_is_validated(self, tmp_path: Path) -> None:
+        missing = tmp_path / "missing-env-root"
+        entry = _opencode_entry(str(tmp_path), extra={"env": {"SOFER_MCP_ROOT": str(missing)}})
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        finding = next(f for f in check.findings if f.code == "root_not_found")
+        assert finding.field == "env.SOFER_MCP_ROOT"
+        assert finding.path == str(missing.resolve())
+
+    def test_declared_root_that_exists_is_ok(self, tmp_path: Path) -> None:
+        root = tmp_path / "root"
+        root.mkdir()
+        entry = _opencode_entry(str(tmp_path), command=[sys.executable, f"--root={root}"])
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "ok"
+
+    def test_sofer_mcp_root_variable_reference_is_not_a_literal_path(self, tmp_path: Path) -> None:
+        entry = _opencode_entry(
+            str(tmp_path), extra={"env": {"SOFER_MCP_ROOT": "${SOFER_MCP_ROOT}"}}
+        )
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "ok"
+
+    @pytest.mark.parametrize("agent", list(mcp_registration.AGENT_NAMES))
+    def test_each_agent_format_and_location_validates(self, tmp_path: Path, agent: str) -> None:
+        spec = mcp_registration.ADAPTERS[agent]
+        config_path = _write_agent_config(
+            agent,
+            tmp_path / agent / spec["user_parts"][-1],
+            mcp_registration.build_entry(agent, tmp_path, {}, None) | {"command": _cmd(agent)},
+        )
+        check = mcp_doctor.check_registration(
+            agent, config_path, which=lambda name: f"/usr/bin/{name}"
+        )
+        assert check.status == "ok", check.findings
+        assert check.entry_path == f"{spec['key']}.sofer"
+        assert check.config_path == str(config_path)
+
+    def test_project_scope_resolves_from_cwd(self, tmp_path: Path) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
+        checks = mcp_doctor.check_registrations(["opencode"], scope="project", cwd=tmp_path)
+        assert checks[0].config_path == str(config_path.resolve())
+        assert checks[0].status == "ok"
+
+    def test_user_config_wins_for_the_selected_agent(self, tmp_path: Path) -> None:
+        config_path = _write_json_config(tmp_path / "custom.json", _opencode_entry(str(tmp_path)))
+        checks = mcp_doctor.check_registrations(["opencode"], user_config=str(config_path))
+        assert checks[0].config_path == str(config_path.resolve())
+        assert checks[0].status == "ok"
+
+    def test_default_user_locations_resolve_from_home_and_env_overrides(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
+        for env_var in ("CODEX_HOME", "PI_CODING_AGENT_DIR", "HERMES_HOME"):
+            monkeypatch.delenv(env_var, raising=False)
+        opencode_path = _write_agent_config(
+            "opencode",
+            tmp_path / ".config" / "opencode" / "opencode.json",
+            _opencode_entry(str(tmp_path)),
+        )
+        codex_home = tmp_path / "codex-home"
+        codex_path = _write_agent_config(
+            "codex",
+            codex_home / "config.toml",
+            {"command": sys.executable, "cwd": str(tmp_path)},
+        )
+        monkeypatch.setenv("CODEX_HOME", str(codex_home))
+        checks = mcp_doctor.check_registrations(["opencode", "codex"], scope="user")
+        assert checks[0].config_path == str(opencode_path)
+        assert checks[0].status == "ok"
+        assert checks[1].config_path == str(codex_path)
+        assert checks[1].status == "ok"
+
+    def test_configured_path_separators_are_preserved(self, tmp_path: Path) -> None:
+        missing = tmp_path / "moved-dir"
+        config_path = _write_json_config(
+            tmp_path / "nested" / "opencode.json", _opencode_entry(str(missing))
+        )
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.config_path == str(config_path)
+        assert check.findings[0].path == str(missing.resolve())
+        assert str(missing.resolve()) in check.findings[0].message
+
+
+def _cmd(agent: str) -> Any:
+    """A command form that always resolves without touching ``PATH``."""
+    spec = mcp_registration.ADAPTERS[agent]
+    return ["sofer-mcp"] if spec["command"] == "array" else "sofer-mcp"
+
+
+class TestRegistrationReport:
+    """Broken registrations are reported in JSON and human output (issue #432)."""
+
+    def _broken_check(self, tmp_path: Path) -> mcp_doctor.RegistrationCheck:
+        config_path = _write_json_config(
+            tmp_path / "opencode.json",
+            _opencode_entry(str(tmp_path / "moved-dir")),
+        )
+        return mcp_doctor.check_registration("opencode", config_path)
+
+    def test_payload_carries_stable_registration_keys(self, tmp_path: Path) -> None:
+        check = self._broken_check(tmp_path)
+        payload = mcp_doctor.to_payload(_report(("opencode",), registrations=(check,)), exit_code=1)
+        assert payload["ok"] is False
+        assert payload["exit_code"] == 1
+        registration = payload["registrations"][0]
+        assert set(registration) == {
+            "agent",
+            "scope",
+            "config_path",
+            "status",
+            "ok",
+            "entry_path",
+            "findings",
+        }
+        finding = registration["findings"][0]
+        assert set(finding) == {"code", "field", "path", "message", "remedy"}
+
+    def test_human_output_matches_the_json_findings(self, tmp_path: Path) -> None:
+        check = self._broken_check(tmp_path)
+        report = _report(("opencode",), registrations=(check,))
+        human = mcp_doctor.render_human(report)
+        payload = mcp_doctor.to_payload(report, exit_code=1)
+        finding = payload["registrations"][0]["findings"][0]
+        assert "opencode" in human
+        assert check.config_path in human
+        assert finding["field"] in human
+        assert finding["path"] in human
+        assert "does not exist" in human
+        assert "sofer mcp add --agent opencode" in human
+
+    def test_valid_registration_reports_ok_in_human_output(self, tmp_path: Path) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
+        check = mcp_doctor.check_registration("opencode", config_path)
+        human = mcp_doctor.render_human(_report(("opencode",), registrations=(check,)))
+        assert "OK" in human
+        assert check.config_path in human
+
+
+class TestRegistrationHandler:
+    """The doctor handler combines the measurement with registration checks."""
+
+    @pytest.fixture(autouse=True)
+    def _ok_measurement(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(mcp_doctor, "measure", lambda *a, **k: _ok_measurement())
+
+    def _args(self, **overrides: Any) -> argparse.Namespace:
+        base: dict[str, Any] = {
+            "agent": "opencode",
+            "json": False,
+            "scope": "user",
+            "user_config": None,
+        }
+        base.update(overrides)
+        return argparse.Namespace(**base)
+
+    def test_broken_registration_exits_one_and_names_the_repair(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        config_path = _write_json_config(
+            tmp_path / "opencode.json",
+            _opencode_entry(str(tmp_path / "moved-dir")),
+        )
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path), json=True))
+        assert code == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is False
+        assert payload["registrations"][0]["status"] == "broken"
+        finding = payload["registrations"][0]["findings"][0]
+        assert finding["code"] == "cwd_not_found"
+        assert "sofer mcp add --agent opencode" in finding["remedy"]
+
+    def test_valid_registration_exits_zero_and_reports_healthy(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path), json=True))
+        assert code == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is True
+        assert payload["registrations"][0]["status"] == "ok"
+        assert payload["measured_ms"] > 0
+
+    def test_missing_registration_is_distinguished_without_exit_one(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        config_path = tmp_path / "missing.json"
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path), json=True))
+        assert code == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["registrations"][0]["status"] == "not_registered"
+        assert payload["registrations"][0]["findings"][0]["code"] == "config_missing"
+
+    def test_measurement_failure_still_exits_one(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        config_path = _write_json_config(tmp_path / "opencode.json", _opencode_entry(str(tmp_path)))
+        monkeypatch.setattr(
+            mcp_doctor,
+            "measure",
+            lambda *a, **k: mcp_doctor.Measurement(
+                entry_point="sofer-mcp", elapsed_ms=0, ok=False, error="boom"
+            ),
+        )
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path)))
+        assert code == 1
+
+    def test_user_config_is_rejected_with_agent_all(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code = cli._cmd_mcp_doctor(
+            self._args(agent="all", user_config=str(tmp_path / "opencode.json"))
+        )
+        assert code == 1
+        assert "--user-config" in capsys.readouterr().err
+
+    def test_default_agent_checks_every_registered_agent(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        seen: list[Any] = []
+
+        def _capture(agents: Any, **kwargs: Any) -> tuple[Any, ...]:
+            seen.append((list(agents), kwargs))
+            return tuple(
+                mcp_doctor.RegistrationCheck(
+                    agent=agent,
+                    scope="user",
+                    config_path=f"<{agent}>",
+                    entry_path=None,
+                    status="ok",
+                    findings=(),
+                )
+                for agent in agents
+            )
+
+        monkeypatch.setattr(mcp_doctor, "check_registrations", _capture)
+        assert cli._cmd_mcp_doctor(self._args(agent=None, json=True)) == 0
+        assert seen[0][0] == list(mcp_registration.AGENT_NAMES)
+        payload = json.loads(capsys.readouterr().out)
+        assert len(payload["registrations"]) == len(mcp_registration.AGENT_NAMES)
+
+
+class TestDoctorRegistrationCli:
+    """CLI help and subprocess surface for the registration check."""
+
+    def test_doctor_help_lists_registration_flags(self, tmp_path: Path) -> None:
+        result = run_cli(["mcp", "doctor", "--help"], cwd=tmp_path)
+        assert result.returncode == 0
+        assert "--scope" in result.stdout
+        assert "--user-config" in result.stdout
+        assert "registration" in result.stdout.lower()

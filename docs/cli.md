@@ -190,23 +190,31 @@ The settable surface has 39 keys; see
 
 ```bash
 sofer mcp add --agent all
-sofer mcp add --agent opencode --scope project --cwd ./my-proj
+sofer mcp add --agent opencode --scope project
+sofer mcp add --agent opencode --cwd ./my-proj   # optional fixed cwd override
 sofer mcp add --agent gemini --scope user --dry-run
 sofer mcp remove --agent all
 sofer mcp doctor --json
+sofer mcp doctor --agent opencode --scope project --user-config ./opencode.json
 ```
 
 | Flag | Commands | Meaning |
 | --- | --- | --- |
 | `--agent` | `add`, `remove`, `doctor` | `opencode`, `codex`, `gemini`, `pi`, `hermes`, or `all`. |
-| `--scope` | `add`, `remove` | `user` (home directory) or `project` (current directory). |
-| `--cwd PATH` | `add` | Absolute working directory for the server; must be an existing directory. A tree outside the home and the process cwd is accepted with a warning naming it. |
-| `--user-config PATH` | `add`, `remove` | Explicit user-scope config file. Wins over the adapter's env override and the home default. Rejected with `--agent all`. |
+| `--scope` | `add`, `remove`, `doctor` | `user` (home directory) or `project` (current directory). |
+| `--cwd PATH` | `add` | Optional fixed working directory override. Omitted by default: the entry carries no `cwd`, so the host runs the server in the session's working directory. An explicit value must be an existing directory; a tree outside the home and the process cwd is accepted with a warning naming it. |
+| `--user-config PATH` | `add`, `remove`, `doctor` | Explicit user-scope config file. Wins over the adapter's env override and the home default. Rejected with `--agent all`. |
 | `--timeout SECONDS` | `add` | Per-request tool-call deadline. Default: `[tool.sofer] mcp_request_timeout_seconds`. A non-positive value exits 2. |
 | `--connect-timeout SECONDS` | `add` | Initial-connection / cold-start deadline. Default: `[tool.sofer] mcp_connect_timeout_seconds`. |
 | `--no-timeout` | `add` | Omit the timeout keys, restoring the pre-#287/#296 entry shape and native codex/gemini delegation. |
 | `--dry-run` | `add`, `remove` | Preview without writing; no file or `.bak` is created. |
 | `--json` | `doctor` | Emit the stable machine-readable status object. |
+
+`doctor` also validates the registered entry read-only (config, entry presence,
+command, explicit `cwd` when present, declared `--root`/`SOFER_MCP_ROOT`). A
+broken registration exits `1`; a slow cold start still exits `0`; an unregistered
+agent is reported as `not_registered`. See
+[Troubleshooting](troubleshooting.md#stale-registered-cwd).
 
 See [Agent setup](agent-setup.md) for the per-agent locations, shapes, and
 timeout units.

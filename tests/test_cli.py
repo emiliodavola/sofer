@@ -2630,8 +2630,8 @@ class TestScanDryRun:
 
 
 class TestMcpAddCliCoverage:
-    def test_mcp_add_defaults_to_cwd(self, tmp_path, monkeypatch) -> None:
-        """No --cwd resolves the entry cwd from Path.cwd() (cli.py:652)."""
+    def test_mcp_add_default_omits_cwd_for_dynamic_session_dir(self, tmp_path, monkeypatch) -> None:
+        """No --cwd omits cwd so each host launches in its session directory."""
         import json as _json
         from pathlib import Path as _Path
 
@@ -2645,7 +2645,7 @@ class TestMcpAddCliCoverage:
         path = tmp_path / "opencode.json"
         assert path.exists()
         data = _json.loads(path.read_text(encoding="utf-8"))
-        assert data["mcp"]["sofer"]["cwd"] == str(tmp_path.resolve())
+        assert "cwd" not in data["mcp"]["sofer"]
 
     def test_mcp_add_native_delegation_skips_file_edit(self, tmp_path, monkeypatch, capsys) -> None:
         """probe True + delegate True prints the delegated line and writes none."""

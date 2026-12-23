@@ -8,21 +8,23 @@ Register `sofer-mcp` in opencode/codex/gemini/pi/hermes agent configs via the `s
 
 ### Requirement: MCP add idempotent and safe (MCP-REG-01)
 
-`sofer mcp add --agent <opencode|codex|gemini|pi|hermes|all> [--scope user|project] [--cwd PATH] [--dry-run]` MUST be idempotent, MUST preserve unrelated keys, MUST back up `.bak` before edit, MUST set `command=sofer-mcp` with absolute anchored `cwd`, MUST use atomic write, MUST exit 1 with no backup/write on an unreadable config, MUST enforce Gemini `sofer` with explicit `env` mapping known keys to `$KEY` references — never secret values — MUST enforce Pi `sofer` with explicit `env` mapping known keys to `${KEY}` references — never secret values — MUST enforce Hermes `sofer` with explicit `env` mapping known keys to `${KEY}` references — never secret values — and Codex `env_vars` as an allow-list of known env NAMES present in the environment, MUST normalize Codex `command` variations, and MUST delegate to the agent's native `mcp add` only when the native CLI can faithfully forward the same env NAMES and scope as the file edit, else fall back to file merge (see MCP-REG-04).
+`sofer mcp add --agent <opencode|codex|gemini|pi|hermes|all> [--scope user|project] [--cwd PATH] [--dry-run]` MUST be idempotent, MUST preserve unrelated keys, MUST back up `.bak` before edit, MUST set `command=sofer-mcp`, MUST omit `cwd` by default so the host launches the server in its session working directory (dynamic), and MUST store an explicit resolved absolute `cwd` only when `--cwd PATH` is given, MUST use atomic write, MUST exit 1 with no backup/write on an unreadable config, MUST enforce Gemini `sofer` with explicit `env` mapping known keys to `$KEY` references — never secret values — MUST enforce Pi `sofer` with explicit `env` mapping known keys to `${KEY}` references — never secret values — MUST enforce Hermes `sofer` with explicit `env` mapping known keys to `${KEY}` references — never secret values — and Codex `env_vars` as an allow-list of known env NAMES present in the environment, MUST normalize Codex `command` variations, and MUST delegate to the agent's native `mcp add` only when the native CLI can faithfully forward the same env NAMES and scope as the file edit, else fall back to file merge (see MCP-REG-04).
 
 | Agent | File | Entry |
 |-------|------|-------|
-| opencode | `opencode.json` | `mcp.sofer={type:"local",command:["sofer-mcp"],cwd}` |
-| codex | `config.toml` | `[mcp_servers.sofer] command,cwd,env_vars=[HF_TOKEN,...]` (env NAMES only) |
-| gemini | `settings.json` | `mcpServers.sofer={command:"sofer-mcp",cwd,env:{HF_TOKEN:"$HF_TOKEN",...}}` |
-| pi | `mcp.json` | `mcpServers.sofer={command:"sofer-mcp",cwd,env:{HF_TOKEN:"${HF_TOKEN}",...}}` |
-| hermes | `config.yaml` | `mcp_servers.sofer={command:"sofer-mcp",cwd,env:{HF_TOKEN:"${HF_TOKEN}",...}}` (env NAMES only) |
+| opencode | `opencode.json` | `mcp.sofer={type:"local",command:["sofer-mcp"]}` (plus `cwd` only with explicit `--cwd`) |
+| codex | `config.toml` | `[mcp_servers.sofer] command,env_vars=[HF_TOKEN,...]` (env NAMES only; `cwd` only with explicit `--cwd`) |
+| gemini | `settings.json` | `mcpServers.sofer={command:"sofer-mcp",env:{HF_TOKEN:"$HF_TOKEN",...}}` (`cwd` only with explicit `--cwd`) |
+| pi | `mcp.json` | `mcpServers.sofer={command:"sofer-mcp",env:{HF_TOKEN:"${HF_TOKEN}",...}}` (`cwd` only with explicit `--cwd`) |
+| hermes | `config.yaml` | `mcp_servers.sofer={command:"sofer-mcp",env:{HF_TOKEN:"${HF_TOKEN}",...}}` (env NAMES only; `cwd` only with explicit `--cwd`) |
 
 Both Gemini, Pi and Hermes `env` and Codex `env_vars` persist env NAMES only (an allow-list of keys present in the environment); secret values (`HF_TOKEN`, `SOFER_MCP_APPROVAL_PHRASE`) are never written to disk. Gemini's CLI expands the `$KEY` references from the host environment at runtime; Pi's `pi-mcp-adapter` interpolates only the braced `${KEY}` form and MUST never receive a bare `$KEY`. The Pi user-scope file is `$PI_CODING_AGENT_DIR/mcp.json` when that variable is set to a non-empty value, else `~/.pi/agent/mcp.json`; the project-scope file is `<cwd>/.pi/mcp.json`. Pi entries MUST NOT carry an array `command`, `type`, or `enabled` field, and Pi MUST be file-edit only (no native CLI to delegate to).
 
-The `--cwd` value SHALL be an **existing directory**, and that SHALL be the whole rule: `add` SHALL exit 1 with a message naming the resolved path when it is not, and SHALL NOT write. A resolved `--cwd` that is an existing directory but lies **outside** both `Path.home()` and the process cwd SHALL be **accepted**, with a warning naming the resolved cwd and the roots it is outside of printed to stderr — an explicit `--cwd` is the caller's own declaration, so an unusual tree is named rather than refused. Containment of the *server root* is a separate contract (MSP-R01/MSP-R07) and is unaffected by this clause.
+By default every generated entry SHALL omit `cwd`, so the host launches `sofer-mcp` in the session working directory and no fixed directory can go stale (issue #432); re-running `add` without `--cwd` SHALL remove a legacy fixed `cwd`. The `--cwd` value, when supplied, SHALL be an **existing directory**, and that SHALL be the whole rule: `add` SHALL exit 1 with a message naming the resolved path when it is not, and SHALL NOT write. A resolved `--cwd` that is an existing directory but lies **outside** both `Path.home()` and the process cwd SHALL be **accepted**, with a warning naming the resolved cwd and the roots it is outside of printed to stderr — an explicit `--cwd` is the caller's own declaration, so an unusual tree is named rather than refused. Containment of the *server root* is a separate contract (MSP-R01/MSP-R07) and is unaffected by this clause.
 
 > Amended by `2026-10-09-fix-mcp-user-config-resolution` (issue #274). The previous rule refused any cwd outside `Path.home()` or the process cwd. It was removed because, measured: it was undeclared in any spec (this clause did not exist); it was scope-blind (its `user` and `project` branches were the *same expression*); it was effectively untested (the only "rejection" test monkeypatched the function away); it protected no privilege boundary; it rejected legitimate trees (a dataset tree outside `$HOME`, which is the reported container case); and it still *accepted* a nonexistent path under either root, so it failed to catch the mistake that matters.
+>
+> Amended by issue #432: `cwd` is omitted by default (dynamic session working directory); the `--cwd` existence rule applies only to an explicit fixed override, and `add` removes a legacy `cwd` when re-run without `--cwd`.
 
 The user-scope config file SHALL resolve by explicit declaration first, then the adapter's environment
 override, then the home directory: (1) `--user-config PATH` — expanded and resolved, naming the **file**, with a blank or
@@ -44,8 +46,8 @@ Project scope SHALL ignore `--user-config`: the declared file is a user-scope co
 The Hermes user-scope file is `$HERMES_HOME/config.yaml` when that variable is set to a non-empty
 value, else `~/.hermes/config.yaml`. Hermes entries MUST NOT carry an array `command` or a
 `type` field, and Hermes MUST be file-edit only: `hermes mcp add` documents no `cwd` and no env
-surface, and a native path that omitted `cwd` would reintroduce the broken registration this clause
-exists to prevent. A Hermes edit SHALL splice only the `sofer` entry into `config.yaml` and SHALL leave
+surface, and the file entry omits `cwd` by default like every adapter (dynamic session cwd),
+carrying it only for an explicit `--cwd`. A Hermes edit SHALL splice only the `sofer` entry into `config.yaml` and SHALL leave
 every unrelated key, comment, indentation and line ending byte-identical (LF stays LF and CRLF
 stays CRLF, inside and outside the spliced entry); the declared "TOML edits may strip
 comments" behavior of the other formats is unchanged.
@@ -58,10 +60,12 @@ writing. Writing a project-local file Hermes never reads SHALL NOT happen — th
 failure #274 removed — and refusal is not the rule either, matching the accepted `--cwd` amendment. As
 declared for project scope, `--user-config` SHALL still be ignored.
 
-> Added by `2026-10-09-feat-mcp-hermes-adapter` (issue #272). Hermes Agent launches stdio children with
-> its own cwd unless the server entry carries `cwd`, so a hand registration rooted every
+> Added by `2026-10-09-feat-mcp-hermes-adapter` (issue #272). Hermes Agent launched stdio children with
+> its own cwd unless the server entry carried `cwd`, so a hand registration rooted every
 > path-bearing tool outside the server root and every dataset path was refused while the CLI reported
-> success. The adapter closes the gap in the file Hermes actually reads.
+> success. The adapter closes the gap in the file Hermes actually reads. Issue #432 later made
+> `cwd` optional and omitted by default so each host follows the session working directory; an
+> explicit `--cwd` still writes it for a deliberately fixed root.
 
 #### Scenario: User-scope config resolution
 
@@ -109,6 +113,16 @@ declared for project scope, `--user-config` SHALL still be ignored.
 - WHEN add runs
 - THEN exit 1, no backup/write
 
+#### Scenario: Dynamic cwd is the default — issue #432
+
+- GIVEN `sofer mcp add --agent <agent>` runs without `--cwd`
+- WHEN the entry is built for any registered agent
+- THEN the entry SHALL omit `cwd`, so the host launches `sofer-mcp` in its session working directory
+- AND re-running without `--cwd` SHALL remove a legacy fixed `cwd` from the entry
+- AND the idempotency comparison SHALL treat an absent `cwd` as equal to an absent `cwd`
+
+**Evidence:** `test: tests/test_mcp_registration.py::TestBuildEntry::test_build_entry_omits_cwd_when_none`, `test: tests/test_mcp_registration.py::TestCwdContainment::test_cmd_add_default_is_dynamic_without_cwd`, `test: tests/test_mcp_registration.py::TestCwdContainment::test_cmd_add_default_removes_legacy_static_cwd`
+
 #### Scenario: Cwd custom
 
 - GIVEN `--cwd /tmp/myproj`
@@ -153,13 +167,13 @@ declared for project scope, `--user-config` SHALL still be ignored.
 - GIVEN `--scope user`, with `PI_CODING_AGENT_DIR` set to a directory and unset
 - WHEN add pi runs
 - THEN the file SHALL be `$PI_CODING_AGENT_DIR/mcp.json` when set, else `~/.pi/agent/mcp.json`
-- AND `mcpServers.sofer` SHALL be `{command:"sofer-mcp",cwd:<abs>,env:{KEY:"${KEY}",...}}` for env keys present
+- AND `mcpServers.sofer` SHALL be `{command:"sofer-mcp",env:{KEY:"${KEY}",...}}` for env keys present (plus `cwd:<abs>` only with explicit `--cwd`)
 
 #### Scenario: Add Pi project
 
 - GIVEN `--scope project` and a cwd
 - WHEN add pi runs
-- THEN the file SHALL be `<cwd>/.pi/mcp.json` and the stored `cwd` SHALL be the resolved absolute cwd
+- THEN the file SHALL be `<cwd>/.pi/mcp.json` and the entry SHALL omit `cwd` unless explicit `--cwd` was passed
 
 #### Scenario: Pi entry shape
 
@@ -180,7 +194,7 @@ declared for project scope, `--user-config` SHALL still be ignored.
 - GIVEN a Hermes config without `sofer`
 - WHEN `add --agent hermes --scope user` runs
 - THEN `~/.hermes/config.yaml` (or `$HERMES_HOME/config.yaml`) SHALL contain
-  `mcp_servers.sofer={command:"sofer-mcp",cwd,env}` with an absolute `cwd`
+  `mcp_servers.sofer={command:"sofer-mcp",env}` (omitting `cwd` by default; explicit `--cwd` adds it)
 - AND every unrelated line of the file SHALL be byte-identical, line endings included
 - AND a single `.bak` SHALL precede the first mutation
 
@@ -270,7 +284,7 @@ alternative. The warning MUST be informational, not a gate: it MUST NOT change
 the exit code, MUST NOT alter stdout registration output, and MUST NOT hard-fail
 the command or `--agent all`.
 
-The generated opencode entry MUST remain `{type:"local",command:["sofer-mcp"],cwd}` plus the host timeout keys MCP-REG-05 declares for it — never any other key. No env name or value
+The generated opencode entry MUST remain `{type:"local",command:["sofer-mcp"]}` (plus `cwd` only with explicit `--cwd`) plus the host timeout keys MCP-REG-05 declares for it - never any other key. No env name or value
 (`HF_TOKEN`, `SOFER_MCP_APPROVAL_PHRASE`) SHALL ever be written into
 `opencode.json`, and no other format change that would start persisting secret
 values is permitted. `--agent all` SHALL expand to exactly the four registered
@@ -309,7 +323,7 @@ before the preview branch), so a preview surfaces the drop instead of hiding it.
 - THEN stderr SHALL carry a warning naming both variables (names only, never values)
 - AND the warning SHALL state the opencode entry carries no env and point at the README alternative
 - AND the exit code SHALL remain `0` and stdout registration output SHALL be unchanged
-- AND the written `opencode.json` `mcp.sofer` entry SHALL be `{type:"local",command:["sofer-mcp"],cwd}` plus the host timeout keys of MCP-REG-05, with no env key
+- AND the written `opencode.json` `mcp.sofer` entry SHALL be `{type:"local",command:["sofer-mcp"]}` (plus `cwd` only with explicit `--cwd`) plus the host timeout keys of MCP-REG-05, with no env key
 
 #### Scenario: Warning is previewed in dry-run
 
@@ -343,7 +357,7 @@ before the preview branch), so a preview surfaces the drop instead of hiding it.
 
 - GIVEN a project-scope `add --agent opencode` where no `sofer` entry exists yet
 - WHEN the write completes
-- THEN `opencode.json` SHALL carry `mcp.sofer` = `{type:"local",command:["sofer-mcp"],cwd}` plus the
+- THEN `opencode.json` SHALL carry `mcp.sofer` = `{type:"local",command:["sofer-mcp"]}` (plus `cwd` only with explicit `--cwd`) plus the
   timeout keys MCP-REG-05 declares for opencode
 - AND no `mcp.servers` key SHALL be created
 - AND the entry SHALL remain readable by a v2 opencode, whose normalization migrates exactly this flat
@@ -466,7 +480,6 @@ the exit code (issue #322).
 
 #### Scenario: The entry carries each host's keys and unit
 
-- GIVEN an existing directory passed as `--cwd`
 - WHEN `sofer mcp add --agent <agent>` runs for `pi`, `hermes`, `codex` and `gemini`
 - THEN the written entry SHALL carry `timeout` / `connect_timeout` for `hermes`, `timeout` for `pi`,
   `tool_timeout_sec` / `startup_timeout_sec` for `codex`

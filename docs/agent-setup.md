@@ -12,7 +12,9 @@ sofer-mcp          # stdio MCP server (JSON-RPC 2.0 over stdin/stdout)
 ```
 
 The server's containment root defaults to its working directory (the process
-`cwd`, resolved). Point it at a specific tree with `--root PATH` or the
+`cwd`, resolved). Registered entries omit `cwd` by default, so each host launches
+`sofer-mcp` in the session's working directory and the server root follows that
+session. Point it at a specific tree with `--root PATH` or the
 `SOFER_MCP_ROOT` environment variable; the argument wins when both are set. A
 path outside that root is refused with `PathOutsideRootError` (fail closed), so
 the agent can only reach the chosen tree.
@@ -30,27 +32,29 @@ preserving existing servers and backing up the original to `.bak`:
 
 ```bash
 sofer mcp add --agent all                 # register in all five
-sofer mcp add --agent opencode --scope project --cwd ./my-proj
+sofer mcp add --agent opencode --scope project
 sofer mcp add --agent codex --scope user
 sofer mcp add --agent gemini --scope user --dry-run   # preview, no write
 sofer mcp add --agent pi --scope user                 # pi-mcp-adapter
 sofer mcp add --agent hermes --scope user             # Hermes Agent (config.yaml)
+sofer mcp add --agent opencode --cwd ./my-proj        # optional fixed cwd override
 sofer mcp remove --agent all              # remove from all five
 ```
 
-Per-agent locations and shapes:
+Per-agent locations and shapes (entries omit `cwd` by default; an explicit
+`--cwd` adds `cwd:<absolute path>`):
 
 | Agent | Scope | File | Entry |
 | --- | --- | --- | --- |
-| opencode | `--scope project` | `./opencode.json` | `mcp.sofer={type:"local",command:["sofer-mcp"],cwd}` |
+| opencode | `--scope project` | `./opencode.json` | `mcp.sofer={type:"local",command:["sofer-mcp"]}` |
 | opencode | `--scope user` | `~/.config/opencode/opencode.json` | same |
-| codex | `--scope user` | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | `[mcp_servers.sofer] command, cwd, env_vars=[HF_TOKEN,…]` |
+| codex | `--scope user` | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | `[mcp_servers.sofer] command, env_vars=[HF_TOKEN,…]` |
 | codex | `--scope project` | `./.codex/config.toml` | same |
-| gemini | `--scope user` | `~/.config/gemini/settings.json` | `mcpServers.sofer={command:"sofer-mcp",cwd,env:{HF_TOKEN:"$HF_TOKEN",…}}` |
+| gemini | `--scope user` | `~/.config/gemini/settings.json` | `mcpServers.sofer={command:"sofer-mcp",env:{HF_TOKEN:"$HF_TOKEN",…}}` |
 | gemini | `--scope project` | `./.gemini/settings.json` | same |
-| pi | `--scope user` | `$PI_CODING_AGENT_DIR/mcp.json` (default `~/.pi/agent/mcp.json`) | `mcpServers.sofer={command:"sofer-mcp",cwd,env:{HF_TOKEN:"${HF_TOKEN}",…}}` |
+| pi | `--scope user` | `$PI_CODING_AGENT_DIR/mcp.json` (default `~/.pi/agent/mcp.json`) | `mcpServers.sofer={command:"sofer-mcp",env:{HF_TOKEN:"${HF_TOKEN}",…}}` |
 | pi | `--scope project` | `./.pi/mcp.json` | same |
-| hermes | `--scope user` | `$HERMES_HOME/config.yaml` (default `~/.hermes/config.yaml`) | `mcp_servers.sofer={command:"sofer-mcp",cwd,env:{HF_TOKEN:"${HF_TOKEN}",…}}` |
+| hermes | `--scope user` | `$HERMES_HOME/config.yaml` (default `~/.hermes/config.yaml`) | `mcp_servers.sofer={command:"sofer-mcp",env:{HF_TOKEN:"${HF_TOKEN}",…}}` |
 | hermes | `--scope project` | the same user-scope file — Hermes has no project-scope config; the substitution is named on stderr | same |
 
 ## Host timeouts
@@ -144,10 +148,13 @@ For a sensitive host, persist the env **name** only, never the secret. See
   (single file; overwrites any existing `.bak`).
 - **Atomic write.** The new content is written to a temporary file in the same
   directory and committed via `os.replace`.
-- **Cwd.** `--cwd` is stored as the resolved absolute path and must be an
-  existing directory; otherwise the command exits 1 naming the resolved path. A
-  tree outside the home and the process cwd is accepted with a warning naming
-  it.
+- **Cwd.** By default the entry omits `cwd`, so the host launches `sofer-mcp`
+  in the session's working directory (dynamic; no directory is pinned that can
+  go stale when a tree moves). Re-running `mcp add` without `--cwd` also removes
+  a legacy fixed `cwd` from the entry. `--cwd` is an optional explicit override:
+  it is stored as the resolved absolute path and must be an existing directory;
+  otherwise the command exits 1 naming the resolved path. A tree outside the
+  home and the process cwd is accepted with a warning naming it.
 - **Delegation.** When a native binary is available (`codex` / `gemini`), its
   `mcp add` / `remove` is tried first (probe via `shutil.which` plus `mcp --help`
   with a 3 s timeout), but only when it can reproduce what the file edit would
@@ -195,3 +202,18 @@ sofer mcp doctor --agent opencode --json
 per-agent entry key and the value `mcp add` writes, and uses
 `[tool.sofer] mcp_connect_timeout_seconds` as the budget. Exceeding the budget
 never changes the exit code: a slow machine is not a broken registration.
+
+It also validates the registered entry read-only for each selected agent: the
+config exists and parses; the `sofer` entry is present (both opencode layouts
+`mcp.sofer` and `mcp.servers.sofer` are accepted); the configured command
+resolves; an explicit `cwd`, when present, exists and is a directory (an absent
+`cwd` is the valid dynamic default); and any declared `--root` /
+`SOFER_MCP_ROOT` path exists. `--scope user|project` and `--user-config PATH`
+select the config location (the latter is rejected with `--agent all`). A
+broken registration names the agent, config path, broken field, path and
+`sofer mcp add --agent <agent>` repair command, and exits `1`; a missing config
+or missing entry is reported as `not_registered`. The command never writes a
+config file, and a host may refuse a stale fixed `cwd` with
+`NotFound: FileSystem.access (<configured-cwd>)` before `sofer-mcp` starts;
+re-running `sofer mcp add --agent <agent>` without `--cwd` drops that legacy
+field.
