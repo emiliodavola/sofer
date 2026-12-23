@@ -121,11 +121,12 @@ working directory; `--cwd` is only an explicit fixed override.
 `sofer mcp doctor --agent opencode` checks the actual registered entry without
 writing anything: the config exists and parses, the `sofer` entry is present
 (including opencode's `mcp.servers.sofer` layout), the configured command
-resolves, an explicit `cwd` (when present) exists and is a directory, and any
-declared `--root` / `SOFER_MCP_ROOT` path exists too. A broken registration
-reports the agent, config path, broken field, resolved path and the repair
-command, and the command exits `1`; an agent with no config or no entry is
-reported as `not_registered`. Repair a stale fixed entry with:
+resolves, the required `protocol` value is present (opencode requires `legacy`),
+an explicit `cwd` (when present) exists and is a directory, and any declared
+`--root` / `SOFER_MCP_ROOT` path exists too. A broken registration reports the
+agent, config path, broken field, resolved path and the repair command, and the
+command exits `1`; an agent with no config or no entry is reported as
+`not_registered`. Repair a stale fixed entry with:
 
 ```bash
 sofer mcp add --agent opencode
@@ -134,6 +135,34 @@ sofer mcp add --agent opencode
 That omits `cwd` again, restoring the dynamic session directory. The same
 check covers every registered agent when `--agent` is omitted, and accepts
 `--scope project` and `--user-config PATH` for non-default config locations.
+
+### OpenCode `initialize` handshake rejected after upgrade
+
+OpenCode 2.6.x defaults to `protocol: auto` and probes every MCP server with a
+`server/discover` request carrying the 2026-07-28 envelope before falling back
+to `initialize`. The MCP Python SDK latches the connection's protocol era from
+the first frame, so a failed probe still locks it to 2026-07-28 and the
+following `initialize` is refused:
+
+```text
+connection is serving the 2026-07-28 protocol; the initialize handshake is not
+accepted; the server supports 2026-07-28. Set "protocol" for this server to one
+of those or to "legacy".
+```
+
+`sofer mcp add --agent opencode` writes `"protocol": "legacy"` into the entry,
+which makes OpenCode skip the probe and use the `initialize` handshake sofer
+supports. A registration written by an older sofer version lacks the key; repair
+it with:
+
+```bash
+sofer mcp add --agent opencode
+```
+
+`sofer mcp doctor --agent opencode` flags a missing or non-`legacy` `protocol`
+on the opencode entry as `broken` (`protocol_missing` / `protocol_invalid`).
+`protocol: "2026-07-28"` is not viable because sofer rejects OpenCode's probe
+envelope with `-32602`.
 
 Long tool calls reset their own deadline through progress notifications. Their
 `tools/list` descriptions say so and name the expected duration. See

@@ -15,7 +15,8 @@ Each agent has a distinct on-disk shape (entries omit ``cwd`` by default so the
 host launches the server in its session working directory; an explicit
 ``--cwd`` adds the resolved absolute field):
 
-- opencode: ``opencode.json`` JSON ``mcp.sofer={type:"local",command:["sofer-mcp"]}``
+- opencode: ``opencode.json`` JSON
+  ``mcp.sofer={type:"local",command:["sofer-mcp"],protocol:"legacy"}``
 - codex: ``config.toml`` TOML ``[mcp_servers.sofer] command,env_vars``
 - gemini: ``settings.json`` JSON ``mcpServers.sofer={command:"sofer-mcp",env}``
 - pi: ``mcp.json`` JSON ``mcpServers.sofer={command:"sofer-mcp",env}``
@@ -114,6 +115,12 @@ class Adapter(TypedDict):
         project_parts: Path components under the project root.
         command: ``"array"`` for ``["sofer-mcp"]``, ``"string"`` for ``"sofer-mcp"``.
         adds_type_local: Whether the entry carries ``type="local"`` (opencode).
+        protocol: Entry ``protocol`` value the host needs to use the
+            ``initialize`` handshake, or ``None`` when the host needs no
+            override. opencode requires ``"legacy"`` because its default
+            ``protocol: auto`` probes ``server/discover`` with the 2026-07-28
+            envelope, latching that protocol era and rejecting the initialize
+            fallback (issue #436).
         env: ``"none"`` (dropped), ``"allow_list"`` (``env_vars``), ``"refs"``
             (``env`` ``$KEY`` references) or ``"refs_braced"`` (``env`` ``${KEY}``
             references, Pi's interpolation form).
@@ -163,6 +170,7 @@ class Adapter(TypedDict):
     project_parts: tuple[str, ...]
     command: Literal["array", "string"]
     adds_type_local: bool
+    protocol: str | None
     env: Literal["none", "allow_list", "refs", "refs_braced"]
     delegates: bool
     native_env: bool
@@ -183,6 +191,13 @@ ADAPTERS: dict[AgentName, Adapter] = {
         "project_parts": ("opencode.json",),
         "command": "array",
         "adds_type_local": True,
+        # opencode's default `protocol: auto` sends a server/discover probe with
+        # the 2026-07-28 envelope; the MCP SDK latches the connection to that
+        # era from the first frame and then refuses the initialize fallback
+        # with -32022 (issue #436). "legacy" skips the probe and uses the
+        # initialize handshake sofer supports; "2026-07-28" is rejected by
+        # sofer with -32602 (missing probe envelope keys).
+        "protocol": "legacy",
         "env": "none",
         "delegates": False,
         "native_env": False,
@@ -225,6 +240,7 @@ ADAPTERS: dict[AgentName, Adapter] = {
         "project_parts": (".codex", "config.toml"),
         "command": "string",
         "adds_type_local": False,
+        "protocol": None,
         "env": "allow_list",
         "delegates": True,
         "native_env": False,
@@ -252,6 +268,7 @@ ADAPTERS: dict[AgentName, Adapter] = {
         "project_parts": (".gemini", "settings.json"),
         "command": "string",
         "adds_type_local": False,
+        "protocol": None,
         "env": "refs",
         "delegates": True,
         "native_env": False,
@@ -274,6 +291,7 @@ ADAPTERS: dict[AgentName, Adapter] = {
         "project_parts": (".pi", "mcp.json"),
         "command": "string",
         "adds_type_local": False,
+        "protocol": None,
         "env": "refs_braced",
         "delegates": False,
         "native_env": False,
@@ -298,6 +316,7 @@ ADAPTERS: dict[AgentName, Adapter] = {
         "project_parts": (),
         "command": "string",
         "adds_type_local": False,
+        "protocol": None,
         "env": "refs_braced",
         "delegates": False,
         "native_env": False,
@@ -647,7 +666,10 @@ def build_entry(
       env-less and the selection-time warning when env would be dropped is
       the CLI's responsibility
     With no fixed cwd the entry omits ``cwd`` so the host launches the server
-    in its session working directory (dynamic; issue #432).
+    in its session working directory (dynamic; issue #432). An adapter that
+    declares a fixed ``protocol`` writes it into the entry (opencode writes
+    ``protocol="legacy"`` so it skips the 2026-07-28 ``server/discover``
+    probe; issue #436).
 
     Args:
         agent: Target agent.
@@ -667,6 +689,8 @@ def build_entry(
     if spec["adds_type_local"]:
         entry["type"] = "local"
     entry["command"] = ["sofer-mcp"] if spec["command"] == "array" else "sofer-mcp"
+    if spec["protocol"] is not None:
+        entry["protocol"] = spec["protocol"]
     if cwd is not None:
         entry["cwd"] = str(cwd.resolve())
     if timeouts is not None:

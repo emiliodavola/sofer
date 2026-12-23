@@ -86,6 +86,7 @@ def _opencode_entry(
     entry: dict[str, Any] = {
         "type": "local",
         "command": [sys.executable] if command is None else command,
+        "protocol": "legacy",
         "cwd": cwd,
     }
     if extra:
@@ -516,6 +517,30 @@ class TestRegistrationChecks:
         assert check.findings[0].code == "entry_invalid"
         assert check.findings[0].field == "mcp.sofer"
 
+    def test_opencode_missing_protocol_is_broken(self, tmp_path: Path) -> None:
+        """Issue #436: opencode needs protocol=legacy for the initialize handshake."""
+        entry = _opencode_entry(str(tmp_path))
+        entry.pop("protocol")
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        finding = next(f for f in check.findings if f.code == "protocol_missing")
+        assert finding.field == "protocol"
+        assert finding.path is None
+        assert "legacy" in finding.message
+        assert "sofer mcp add --agent opencode" in finding.remedy
+
+    @pytest.mark.parametrize("protocol", ["2026-07-28", "auto"])
+    def test_opencode_non_legacy_protocol_is_broken(self, tmp_path: Path, protocol: str) -> None:
+        entry = _opencode_entry(str(tmp_path), extra={"protocol": protocol})
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        check = mcp_doctor.check_registration("opencode", config_path)
+        assert check.status == "broken"
+        finding = next(f for f in check.findings if f.code == "protocol_invalid")
+        assert finding.field == "protocol"
+        assert protocol in finding.message
+        assert "legacy" in finding.message
+
     def test_missing_command_is_distinguished(self, tmp_path: Path) -> None:
         entry = _opencode_entry(str(tmp_path))
         entry.pop("command")
@@ -755,6 +780,21 @@ class TestRegistrationHandler:
         assert payload["registrations"][0]["status"] == "broken"
         finding = payload["registrations"][0]["findings"][0]
         assert finding["code"] == "cwd_not_found"
+        assert "sofer mcp add --agent opencode" in finding["remedy"]
+
+    def test_missing_opencode_protocol_exits_one_and_names_protocol(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        entry = _opencode_entry(str(tmp_path))
+        entry.pop("protocol")
+        config_path = _write_json_config(tmp_path / "opencode.json", entry)
+        code = cli._cmd_mcp_doctor(self._args(user_config=str(config_path), json=True))
+        assert code == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is False
+        finding = payload["registrations"][0]["findings"][0]
+        assert finding["code"] == "protocol_missing"
+        assert finding["field"] == "protocol"
         assert "sofer mcp add --agent opencode" in finding["remedy"]
 
     def test_valid_registration_exits_zero_and_reports_healthy(

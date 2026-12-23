@@ -319,7 +319,7 @@ _PHRASE_VERIFY_FACT: str = "after the restart sofer_auth_status reports approval
 _ENV_CAPABILITY_FACTS: dict[str, tuple[str, str]] = {
     "none": (
         "",
-        "{agent} ({invocation}): the entry carries only type, command and cwd - "
+        "{agent} ({invocation}): the entry carries no environment field - "
         "no environment is forwarded, so set the variable in the terminal that "
         "launches {agent} itself",
     ),

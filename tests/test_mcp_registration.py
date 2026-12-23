@@ -120,7 +120,15 @@ class TestBuildEntry:
         entry = mcp_registration.build_entry("opencode", cwd, {})
         assert entry["type"] == "local"
         assert entry["command"] == ["sofer-mcp"]
+        assert entry["protocol"] == "legacy"
         assert "cwd" in entry
+
+    def test_only_opencode_carries_a_protocol_override(self):
+        """Issue #436: opencode skips the 2026-07-28 probe with protocol=legacy."""
+        assert mcp_registration.build_entry("opencode", None, {})["protocol"] == "legacy"
+        for agent in mcp_registration.AGENT_NAMES:
+            if agent != "opencode":
+                assert "protocol" not in mcp_registration.build_entry(agent, None, {})
 
     @pytest.mark.parametrize("agent", list(mcp_registration.AGENT_NAMES))
     def test_build_entry_omits_cwd_when_none(self, agent):
@@ -253,10 +261,38 @@ class TestMerge:
         assert data["mcp"]["sofer"] == {
             "type": "local",
             "command": ["sofer-mcp"],
+            "protocol": "legacy",
             "cwd": str(proj.resolve()),
             "timeout": config.MCP_CONNECT_TIMEOUT_SECONDS * 1000,
         }
         assert "servers" not in data["mcp"]
+
+    def test_opencode_missing_protocol_is_rewritten_to_legacy(self, tmp_path, monkeypatch):
+        """Issue #436: an entry from an older sofer gains protocol=legacy."""
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        monkeypatch.chdir(proj)
+        monkeypatch.setattr(mcp_registration, "probe_native", lambda *a, **kw: False)
+        config_path = proj / "opencode.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "mcp": {
+                        "sofer": {
+                            "type": "local",
+                            "command": ["sofer-mcp"],
+                            "timeout": config.MCP_CONNECT_TIMEOUT_SECONDS * 1000,
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        rc = cli._cmd_mcp_add(Namespace(agent="opencode", scope="project", cwd=None, dry_run=False))
+        assert rc == 0
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+        assert data["mcp"]["sofer"]["protocol"] == "legacy"
+        assert Path(str(config_path) + ".bak").exists()
 
     def test_gemini_preserve_other(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
@@ -855,6 +891,7 @@ class TestCwdContainment:
         assert data["mcp"]["sofer"] == {
             "type": "local",
             "command": ["sofer-mcp"],
+            "protocol": "legacy",
             "timeout": config.MCP_CONNECT_TIMEOUT_SECONDS * 1000,
         }
 
@@ -952,12 +989,13 @@ class TestEnvForwarding:
         assert "See README" in err
         assert "HF_TOKEN" in err
         assert "SOFER_MCP_APPROVAL_PHRASE" in err
-        # entry stays exactly {type, command, cwd, timeout} with no env key
+        # entry stays exactly {type, command, protocol, cwd, timeout} with no env key
         path = proj / "opencode.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data["mcp"]["sofer"] == {
             "type": "local",
             "command": ["sofer-mcp"],
+            "protocol": "legacy",
             "cwd": str(proj.resolve()),
             # Issue #320: opencode receives its connect budget in the scalar shape
             # its schema accepts, in milliseconds, from the live [tool.sofer] key.
@@ -1549,6 +1587,7 @@ class TestSingleSourceRegistry:
             "project_parts",
             "command",
             "adds_type_local",
+            "protocol",
             "env",
             "delegates",
             "native_env",
@@ -1565,6 +1604,7 @@ class TestSingleSourceRegistry:
             assert set(spec) == required, agent
             assert spec["fmt"] in {"json", "toml", "yaml"}
             assert spec["command"] in {"array", "string"}
+            assert spec["protocol"] is None or isinstance(spec["protocol"], str)
             assert spec["env"] in {"none", "allow_list", "refs", "refs_braced"}
             assert spec["timeout_unit"] in {"seconds", "milliseconds"}
             assert spec["timeout_key"] is None or isinstance(spec["timeout_key"], str)
@@ -1616,6 +1656,7 @@ class TestSingleSourceRegistry:
             "project_parts": ("sentinel.json",),
             "command": "string",
             "adds_type_local": False,
+            "protocol": None,
             "env": "none",
             "delegates": False,
             "native_env": False,
@@ -1654,11 +1695,11 @@ class TestRefactorParity:
     """Pin the behaviors the single-source refactor must preserve exactly."""
 
     def test_opencode_entry_key_order_matches_legacy(self, tmp_path) -> None:
-        """Serialized key order stays ``type, command, cwd`` for opencode."""
+        """Serialized key order stays ``type, command, protocol, cwd`` for opencode."""
         cwd = tmp_path / "proj"
         cwd.mkdir()
         entry = mcp_registration.build_entry("opencode", cwd, {})
-        assert list(entry) == ["type", "command", "cwd"]
+        assert list(entry) == ["type", "command", "protocol", "cwd"]
 
     def test_gemini_command_array_is_not_treated_as_equal(self) -> None:
         """Gemini does not normalize command: array vs string is a change."""
@@ -1703,6 +1744,7 @@ class TestPiAdapter:
             "project_parts": (".pi", "mcp.json"),
             "command": "string",
             "adds_type_local": False,
+            "protocol": None,
             "env": "refs_braced",
             "delegates": False,
             "native_env": False,
@@ -1901,6 +1943,7 @@ class TestHermesAdapter:
             "project_parts": (),
             "command": "string",
             "adds_type_local": False,
+            "protocol": None,
             "env": "refs_braced",
             "delegates": False,
             "native_env": False,

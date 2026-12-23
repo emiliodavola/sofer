@@ -46,7 +46,7 @@ Per-agent locations and shapes (entries omit `cwd` by default; an explicit
 
 | Agent | Scope | File | Entry |
 | --- | --- | --- | --- |
-| opencode | `--scope project` | `./opencode.json` | `mcp.sofer={type:"local",command:["sofer-mcp"]}` |
+| opencode | `--scope project` | `./opencode.json` | `mcp.sofer={type:"local",command:["sofer-mcp"],protocol:"legacy"}` |
 | opencode | `--scope user` | `~/.config/opencode/opencode.json` | same |
 | codex | `--scope user` | `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) | `[mcp_servers.sofer] command, env_vars=[HF_TOKEN,…]` |
 | codex | `--scope project` | `./.codex/config.toml` | same |
@@ -155,6 +155,14 @@ For a sensitive host, persist the env **name** only, never the secret. See
   it is stored as the resolved absolute path and must be an existing directory;
   otherwise the command exits 1 naming the resolved path. A tree outside the
   home and the process cwd is accepted with a warning naming it.
+- **OpenCode protocol.** The opencode entry carries `"protocol": "legacy"`.
+  OpenCode's default `protocol: auto` first probes `server/discover` with the
+  2026-07-28 envelope; the MCP Python SDK latches the connection to that era
+  from the first frame and then refuses the `initialize` fallback with `-32022
+  ... Set "protocol" ...`. `legacy` skips the probe and uses the `initialize`
+  handshake sofer supports; `2026-07-28` is not viable because sofer rejects
+  OpenCode's probe with `-32602`. Re-running `sofer mcp add --agent opencode`
+  rewrites an older entry without the key.
 - **Delegation.** When a native binary is available (`codex` / `gemini`), its
   `mcp add` / `remove` is tried first (probe via `shutil.which` plus `mcp --help`
   with a 3 s timeout), but only when it can reproduce what the file edit would
@@ -206,7 +214,8 @@ never changes the exit code: a slow machine is not a broken registration.
 It also validates the registered entry read-only for each selected agent: the
 config exists and parses; the `sofer` entry is present (both opencode layouts
 `mcp.sofer` and `mcp.servers.sofer` are accepted); the configured command
-resolves; an explicit `cwd`, when present, exists and is a directory (an absent
+resolves; the adapter's required `protocol` value is present (opencode requires
+`legacy`); an explicit `cwd`, when present, exists and is a directory (an absent
 `cwd` is the valid dynamic default); and any declared `--root` /
 `SOFER_MCP_ROOT` path exists. `--scope user|project` and `--user-config PATH`
 select the config location (the latter is rejected with `--agent all`). A
